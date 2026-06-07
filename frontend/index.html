@@ -65,6 +65,16 @@
     .participant-desc { font-size: 0.8rem; color: #e2e8f0; margin-top: 0.15rem; }
     .updated { font-size: 0.7rem; color: #475569; margin-top: 0.25rem; }
 
+    /* ---- Transcript & relevant moments ---- */
+    .transcript, .moments { max-height: 220px; overflow-y: auto; background: #0f172a; border: 1px solid #1e293b; border-radius: 0.5rem; padding: 0.5rem 0.6rem; }
+    .transcript-line, .moment-line { font-size: 0.78rem; line-height: 1.4; padding: 0.2rem 0; border-bottom: 1px solid #1e293b; }
+    .transcript-line:last-child, .moment-line:last-child { border-bottom: none; }
+    .line-meta { color: #64748b; font-size: 0.68rem; margin-right: 0.4rem; white-space: nowrap; }
+    .line-speaker { color: #a5b4fc; font-weight: 600; }
+    .line-text { color: #cbd5e1; }
+    .moment-line .line-score { color: #475569; font-size: 0.65rem; float: right; }
+    .empty-hint { color: #475569; font-size: 0.78rem; }
+
     /* ---- Setup overlay ---- */
     #setupOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 1rem; }
     .setup-card { background: #1e293b; border-radius: 1rem; padding: 2rem; width: 100%; max-width: 440px; }
@@ -126,6 +136,14 @@
       <div class="section">
         <h3>Participants</h3>
         <div id="panelParticipants"></div>
+      </div>
+      <div class="section">
+        <h3>Recent Transcript</h3>
+        <div class="transcript" id="panelTranscript"></div>
+      </div>
+      <div class="section">
+        <h3>Relevant Moments</h3>
+        <div class="moments" id="panelMoments"></div>
       </div>
     </div>
   </div>
@@ -274,6 +292,60 @@
     } else {
       participantsEl.textContent = '—';
     }
+
+    renderTranscript(summary);
+    renderMoments(summary);
+  }
+
+  function fmtTime(ts) {
+    return ts ? new Date(ts * 1000).toLocaleTimeString() : '';
+  }
+
+  // Build a line row (timestamp · speaker · text) using textContent (no injection).
+  function lineRow(cls, ts, speaker, text, score) {
+    const row = document.createElement('div');
+    row.className = cls;
+    if (score !== undefined && score !== null) {
+      const s = document.createElement('span');
+      s.className = 'line-score';
+      s.textContent = score.toFixed(2);
+      row.appendChild(s);
+    }
+    const meta = document.createElement('span');
+    meta.className = 'line-meta';
+    meta.textContent = fmtTime(ts);
+    const spk = document.createElement('span');
+    spk.className = 'line-speaker';
+    spk.textContent = (speaker != null ? `Speaker ${speaker}` : 'Speaker ?') + ': ';
+    const txt = document.createElement('span');
+    txt.className = 'line-text';
+    txt.textContent = text;
+    row.append(meta, spk, txt);
+    return row;
+  }
+
+  function renderTranscript(summary) {
+    const el = $('panelTranscript');
+    const lines = (summary && summary.recent_transcript) || [];
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    el.innerHTML = '';
+    if (!lines.length) {
+      el.innerHTML = '<div class="empty-hint">No transcript yet…</div>';
+      return;
+    }
+    lines.forEach(l => el.appendChild(lineRow('transcript-line', l.timestamp, l.speaker, l.text)));
+    if (nearBottom) el.scrollTop = el.scrollHeight;  // keep following unless user scrolled up
+  }
+
+  function renderMoments(summary) {
+    const el = $('panelMoments');
+    const moments = (summary && summary.relevant_moments) || [];
+    el.innerHTML = '';
+    if (!moments.length) {
+      el.innerHTML = '<div class="empty-hint">—</div>';
+      return;
+    }
+    moments.forEach(m => el.appendChild(lineRow('moment-line', m.timestamp, m.speaker, m.text, m.score)));
   }
 
   $('closePanel').addEventListener('click', () => {

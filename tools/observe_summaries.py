@@ -49,11 +49,18 @@ async def run(url: str, token: str, duration: float) -> int:
                 logger.warning("Non-JSON summary: %s", raw)
                 return
             received += 1
+            transcript = summary.get("recent_transcript", [])
+            moments = summary.get("relevant_moments", [])
             logger.info("SUMMARY from %s", summary.get("node_id"))
             logger.info("  one-liner : %s", summary.get("one_line_summary"))
             logger.info("  topics    : %s", summary.get("topics"))
             for p in summary.get("participants", []):
                 logger.info("  participant: %s — %s", p.get("label"), p.get("description"))
+            logger.info(
+                "  transcript: %d line(s), relevant moments: %d", len(transcript), len(moments)
+            )
+            for line in transcript[-2:]:
+                logger.info("    > [Speaker %s] %s", line.get("speaker"), line.get("text"))
 
         t = asyncio.create_task(_read())
         tasks.add(t)

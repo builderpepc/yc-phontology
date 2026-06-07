@@ -220,3 +220,4 @@ logs/
 fixtures/*.wav
 .playwright-mcp/
 dashboard-*.png
+/*.png
