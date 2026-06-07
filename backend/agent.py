@@ -39,7 +39,12 @@ SUMMARY_INTERVAL_SECS = 5.0
 RECENT_WINDOW = 25  # verbatim transcript lines kept for the dashboard detail view
 RELEVANT_TOP_K = 5  # Moss "relevant moments" surfaced per summary
 
-server = AgentServer()
+# load_threshold=inf disables the worker's CPU-load availability gate. Phontology
+# runs a single worker on one (often busy) demo machine, where the default prod
+# threshold of 0.7 makes the worker flap to "unavailable" and refuse job dispatch,
+# leaving connected nodes with no agent to transcribe them. We want it to always
+# accept work; scale out with more workers rather than load-gating this one.
+server = AgentServer(load_threshold=float("inf"))
 
 
 @dataclass

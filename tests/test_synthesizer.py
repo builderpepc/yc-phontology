@@ -143,3 +143,28 @@ async def test_update_summary_merges_previous_and_new():
     assert "Now about the harvest." in user_msg
     assert "This table is talking about startup ideas" in system_msg
     assert "Discussing a speaker's experience at a previous event" in system_msg
+
+
+@pytest.mark.asyncio
+async def test_update_summary_dedupes_and_caps_topics():
+    """Topics are case-insensitively de-duplicated and capped at MAX_TOPICS."""
+    from backend import synthesizer
+
+    noisy = ["Demo", "demo", "  Demo  ", "Setup", "Audio", "Topics", "Power", "Ports", "Recording"]
+    client = _mock_client(topics=noisy)
+    previous = NodeSummary(
+        node_id="node-1",
+        one_line_summary="x",
+        topics=[],
+        participants=[],
+        started_at=1.0,
+        updated_at=1.0,
+    )
+    new_lines = [TranscriptLine(line_id="l1", timestamp=2.0, text="hi")]
+
+    with patch.object(synthesizer, "_get_client", return_value=client):
+        result = await synthesizer.update_summary("node-1", previous, new_lines)
+
+    assert len(result.topics) == synthesizer.MAX_TOPICS  # capped
+    assert result.topics[0] == "Demo"  # first kept, trimmed
+    assert sum(1 for t in result.topics if t.lower() == "demo") == 1  # variants collapsed

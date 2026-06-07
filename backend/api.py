@@ -101,6 +101,11 @@ class RegisterNodeResponse(BaseModel):
     livekit_url: str
 
 
+class UpdateNodeLocationRequest(BaseModel):
+    location_x: float
+    location_y: float
+
+
 class FrontendTokenResponse(BaseModel):
     token: str
     room_name: str
@@ -164,6 +169,22 @@ async def register_node(session_id: str, req: RegisterNodeRequest) -> RegisterNo
         token=token,
         livekit_url=os.environ["LIVEKIT_URL"],
     )
+
+
+@app.patch("/sessions/{session_id}/nodes/{node_id}", response_model=NodeConfig)
+async def update_node_location(
+    session_id: str, node_id: str, req: UpdateNodeLocationRequest
+) -> NodeConfig:
+    """Update a node's floor-plan location (used by dashboard drag-to-reposition)."""
+    session = _sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    node = session.nodes.get(node_id)
+    if not node:
+        raise HTTPException(status_code=404, detail="Node not found")
+
+    node.location = NodeLocation(x=req.location_x, y=req.location_y)
+    return node
 
 
 @app.delete("/sessions/{session_id}/nodes/{node_id}", status_code=204)
