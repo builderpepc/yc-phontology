@@ -16,6 +16,7 @@ test("tokenize removes stopwords and short tokens", () => {
 
 test("tokenize collapses contractions and drops empty input", () => {
   assert.deepEqual(tokenize("don't won't"), []); // both are stopwords after collapsing
+  assert.deepEqual(tokenize("that's right"), []); // "that's" -> "thats" filler is dropped
   assert.deepEqual(tokenize(""), []);
   assert.deepEqual(tokenize(undefined), []);
 });

@@ -308,6 +308,7 @@
   let wordNodes = new Map();            // word → Set(nodeId), from the last cloud render
   let cloudTimer = null;                // slides the window during silence
   let cloudDebounce = null;             // coalesces summary-driven refreshes
+  let lastCloudSignature = null;        // skip re-render when the word list is unchanged
 
   // ---- Setup ----
   $('connectBtn').addEventListener('click', async () => {
@@ -731,8 +732,8 @@
     $('viewFloorBtn').classList.toggle('active', !cloud);
     $('viewCloudBtn').classList.toggle('active', cloud);
     if (cloud) {
-      renderWordCloud();
-      if (!cloudTimer) cloudTimer = setInterval(renderWordCloud, 5000);  // slide window during silence
+      renderWordCloud(true);  // force initial paint (canvas was hidden / zero-sized)
+      if (!cloudTimer) cloudTimer = setInterval(renderWordCloud, 5000);  // age words out of the window
     } else if (cloudTimer) {
       clearInterval(cloudTimer);
       cloudTimer = null;
@@ -744,13 +745,21 @@
     cloudDebounce = setTimeout(renderWordCloud, 1500);
   }
 
-  // Recompute the cloud from the recent transcript of active nodes and (re)draw it.
-  function renderWordCloud() {
-    const canvas = $('wordCanvas');
-    const wrap = canvas.parentElement;
-    canvas.width = wrap.clientWidth;
-    canvas.height = wrap.clientHeight;
+  // Map a word to a stable, readable color: the same word always gets the same hue
+  // across renders, so words are easy to track instead of flickering between colors.
+  function colorForWord(word) {
+    let hash = 0;
+    for (let i = 0; i < word.length; i++) hash = (hash * 31 + word.charCodeAt(i)) | 0;
+    return `hsl(${Math.abs(hash) % 360}, 70%, 68%)`;  // light enough for the dark canvas
+  }
 
+  // Recompute the cloud from the recent transcript of active nodes and (re)draw it.
+  // Skips the redraw when the resulting word list is identical to what's already shown
+  // (e.g. periodic summaries arrive with no new speech), so the cloud isn't constantly
+  // re-animating. `force` bypasses the guard for view-entry and resize, where the canvas
+  // must be (re)painted regardless. The window still updates when words age out or new
+  // speech changes the counts.
+  function renderWordCloud(force = false) {
     const { list, wordNodes: computed } = aggregateRecentWords({
       nodeTranscripts,
       onlineNodes,
@@ -758,7 +767,17 @@
       windowMs: WORD_CLOUD_WINDOW_MS,
       maxWords: 80,
     });
+
+    const signature = list.map(([word, count]) => `${word}:${count}`).join('|');
+    if (!force && signature === lastCloudSignature) return;  // nothing changed — don't churn
+    lastCloudSignature = signature;
     wordNodes = computed;
+
+    // Note: assigning canvas.width clears the canvas, so only do it when actually redrawing.
+    const canvas = $('wordCanvas');
+    const wrap = canvas.parentElement;
+    canvas.width = wrap.clientWidth;
+    canvas.height = wrap.clientHeight;
 
     $('cloudEmpty').style.display = list.length ? 'none' : 'flex';
     const ctx = canvas.getContext('2d');
@@ -770,7 +789,7 @@
     WordCloud(canvas, {
       list,
       backgroundColor: '#1e293b',
-      color: 'random-light',
+      color: word => colorForWord(word),
       gridSize: Math.max(8, Math.round(canvas.width / 120)),
       rotateRatio: 0.25,
       rotationSteps: 2,
@@ -817,7 +836,7 @@
   $('viewCloudBtn').addEventListener('click', () => showView('wordcloud'));
   $('wordDetailClose').addEventListener('click', () => $('wordDetail').classList.remove('open'));
   // Keep the canvas filling its container when the window resizes.
-  window.addEventListener('resize', () => { if (currentView === 'wordcloud') renderWordCloud(); });
+  window.addEventListener('resize', () => { if (currentView === 'wordcloud') renderWordCloud(true); });
 </script>
 </body>
 </html>

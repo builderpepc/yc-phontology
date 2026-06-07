@@ -14,7 +14,7 @@ export const STOPWORDS = new Set([
   "own", "same", "its", "our", "ours", "his", "her", "hers", "him", "she",
   "yeah", "yep", "nope", "okay", "uhh", "umm", "hmm", "like", "gonna", "wanna", "kinda",
   "sorta", "really", "actually", "basically", "literally", "stuff", "thing", "things",
-  "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "wont", "cmon",
+  "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "wont", "cmon", "thats",
   "gotta", "lemme", "got", "get", "getting", "one", "two", "lot", "lots", "way", "ways",
   "right", "left", "now", "new", "old", "good", "bad", "well", "much", "many", "more",
   "most", "let", "lets", "see", "say", "said", "says", "know", "think", "going", "want",
