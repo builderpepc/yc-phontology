@@ -120,6 +120,13 @@ curl http://localhost:8000/sessions/<session_id>/frontend-token | jq
 uv run pytest
 ```
 
+**Browser E2E (Playwright)** — opt-in, no credentials needed (see `tests/e2e/README.md`):
+
+```bash
+uv run playwright install chromium   # one-time
+RUN_E2E=1 uv run pytest tests/e2e
+```
+
 ## 10. Linting
 
 ```bash
