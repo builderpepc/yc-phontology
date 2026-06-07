@@ -10,10 +10,10 @@ Run with:
 import os
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from livekit import api
 from pydantic import BaseModel
@@ -44,6 +44,7 @@ app.add_middleware(
 
 
 def _livekit_api() -> api.LiveKitAPI:
+    """Initialize the LiveKit API client using environment credentials."""
     return api.LiveKitAPI(
         url=os.environ["LIVEKIT_URL"],
         api_key=os.environ["LIVEKIT_API_KEY"],
@@ -58,6 +59,7 @@ def _make_token(
     can_publish: bool,
     can_subscribe: bool,
 ) -> str:
+    """Mints a JWT access token for a specific identity in a LiveKit room."""
     token = (
         api.AccessToken(os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"])
         .with_identity(identity)
@@ -164,6 +166,27 @@ async def register_node(session_id: str, req: RegisterNodeRequest) -> RegisterNo
     )
 
 
+@app.delete("/sessions/{session_id}/nodes/{node_id}", status_code=204)
+async def deregister_node(session_id: str, node_id: str) -> Response:
+    """Remove a node from the session and disconnect it from the room if present."""
+    session = _sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if node_id not in session.nodes:
+        raise HTTPException(status_code=404, detail="Node not found")
+
+    del session.nodes[node_id]
+
+    # Best-effort disconnect. If the node is already offline, deregistration still succeeds.
+    async with _livekit_api() as lk:
+        with suppress(Exception):
+            await lk.room.remove_participant(
+                api.RoomParticipantIdentity(room=session.room_name, identity=node_id)
+            )
+
+    return Response(status_code=204)
+
+
 @app.get("/sessions/{session_id}/frontend-token", response_model=FrontendTokenResponse)
 async def get_frontend_token(session_id: str) -> FrontendTokenResponse:
     """Issue a subscribe-only token for the dashboard frontend."""
@@ -181,6 +204,7 @@ async def get_frontend_token(session_id: str) -> FrontendTokenResponse:
 
 
 def main_api() -> None:
+    """Entrypoint to run the FastAPI server via uvicorn."""
     import uvicorn
 
     uvicorn.run("backend.api:app", host="0.0.0.0", port=8000, reload=True)

@@ -35,13 +35,40 @@ class ParticipantBreakdown(BaseModel):
     description: str
 
 
+class TranscriptLine(BaseModel):
+    """One verbatim, speaker-labeled transcript segment from a node."""
+
+    line_id: str
+    timestamp: float
+    speaker: str | None = None
+    text: str
+
+
+class RelevantMoment(BaseModel):
+    """A semantically-relevant past transcript moment retrieved from Moss."""
+
+    text: str
+    speaker: str | None = None
+    timestamp: float | None = None
+    score: float = 0.0
+
+
 class NodeSummary(BaseModel):
-    """LLM-generated summary of a node's current conversation."""
+    """Cumulative summary of a node's conversation, plus supporting detail.
+
+    `one_line_summary`, `topics`, and `participants` describe the whole
+    conversation so far (maintained incrementally). `recent_transcript` is a
+    bounded verbatim window and `relevant_moments` are Moss search hits, both
+    for the dashboard detail view.
+    """
 
     node_id: str
     one_line_summary: str
     topics: list[str]
     participants: list[ParticipantBreakdown]
+    recent_transcript: list[TranscriptLine] = []
+    relevant_moments: list[RelevantMoment] = []
+    started_at: float = 0.0
     updated_at: float = 0.0
 
 
@@ -52,3 +79,4 @@ class TranscriptChunk(BaseModel):
     text: str
     timestamp: float
     is_final: bool
+    speaker: str | None = None

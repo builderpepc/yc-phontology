@@ -28,7 +28,9 @@ We are building Phontology, a platform enabling companies who host in-person eve
 Verified end-to-end (audio → STT → Moss → OpenAI → dashboard) on 2026-06-06. See `SETUP.md` for how to run and smoke-test.
 
 * **Built & verified:** FastAPI backend (`backend/api.py`) with session/node/token management and automatic agent dispatch; LiveKit agent worker (`backend/agent.py`) doing STT via **LiveKit Inference (Deepgram Nova-3) with speaker diarization**, Moss ingestion, and OpenAI summarization; browser node client and dashboard; headless audio node (`tools/node_headless.py`, also the Linux/Pi node) and a headless summary observer (`tools/observe_summaries.py`).
-* **Not yet built:** on-device STT path *sender* (the agent already receives transcript chunks on `phontology.transcript`, but no node emits them yet); configurable/uploadable floor plan (currently a fixed grid with manually-placed node coordinates); raw recent-transcript entries in the detail view (only the structured summary is shown); dashboard mobile-responsiveness; session persistence (in-memory only).
+* **Conversation tracking over time (hybrid):** the agent keeps per-node `NodeState` (`backend/agent.py`) and evolves a **rolling cumulative summary** incrementally each interval (`synthesizer.update_summary`) from the previous summary + only the new lines — so the one-liner reflects the whole conversation, not an arbitrary recent window. The detail view also shows a **recent verbatim transcript window** and **Moss-powered "relevant moments"** (the agent queries its per-node Moss index by current topics, since the index is process-local to the agent). Summaries carry `recent_transcript` and `relevant_moments` in the existing `phontology.summary` payload.
+* **Not yet built:** on-device STT path *sender* (the agent already receives transcript chunks on `phontology.transcript`, but no node emits them yet); configurable/uploadable floor plan (currently a fixed grid with manually-placed node coordinates); dashboard mobile-responsiveness; session persistence (in-memory only); LiveKit room deletion / `_sessions` pruning on session end.
+* **Known scaling lever:** the per-node Moss session index grows one doc per segment for the session lifetime (fine for event duration; never `push_index`'d so it's process-local and leaves no cloud state). For very long sessions, add a TTL/eviction via `delete_docs`.
 
 ## Documentation
 
@@ -72,6 +74,7 @@ Verified end-to-end (audio → STT → Moss → OpenAI → dashboard) on 2026-06
   * General [documentation](https://developers.openai.com/api/docs)  
   * [Structured outputs API](https://developers.openai.com/api/docs/guides/structured-outputs)  
   * [Python SDK](https://github.com/openai/openai-python)  
+  * Current recommended small model for structured-output summarization: **gpt-5.4-mini**.
   * We will use OpenAI models for summarization, but **not** for voice, embeddings, or other purposes.  
 * Claude Code references  
   * .mcp.json docs: [https://code.claude.com/docs/en/mcp](https://code.claude.com/docs/en/mcp) (use if adding more MCPs to the project for developer use)

@@ -107,7 +107,12 @@ curl http://localhost:8000/sessions/<session_id>/frontend-token | jq
 - Paste the node token + LiveKit URL into the **Node Client** browser tab.
 - Paste the frontend token + room_name + LiveKit URL into the **Dashboard** browser tab.
 
-## 9. Headless End-to-End Smoke Test
+## 9. Node Lifecycle & Presence
+
+- **Presence**: Nodes appear on the dashboard map as soon as they are registered, but remain **dimmed (Offline)** until the client actually connects. Once streaming, they flip to **Online (bright/pulsing)**. Disconnecting the client flips the node back to Offline.
+- **Deregistration**: You can completely remove a node from a session by clicking it in the Dashboard and selecting **"Remove node"**. This calls the `DELETE /sessions/{id}/nodes/{node_id}` endpoint, which clears the config and forcefully disconnects the participant if still online.
+
+## 10. Headless End-to-End Smoke Test
 
 You can exercise the entire pipeline (audio → STT → Moss → OpenAI → dashboard) with no browser, using the headless tools in `tools/`. This is the fastest way to confirm all four integrations and your credentials are working.
 
@@ -132,13 +137,13 @@ uv run python -m tools.node_headless --api-url http://localhost:8000 --session-i
 
 Within ~10s the observer prints evolving one-line summaries, topics, and per-speaker breakdowns. The `node_headless` tool is also the **Linux-compatible headless node** (e.g. for a Raspberry Pi) — point `--audio` at any 16-bit PCM WAV, or adapt it to read from a live microphone via `sounddevice`.
 
-## 10. Running Tests
+## 11. Running Tests
 
 ```bash
 uv run pytest
 ```
 
-## 11. Linting
+## 12. Linting
 
 ```bash
 uv run ruff check .

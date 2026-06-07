@@ -3,17 +3,22 @@
 One agent process is dispatched per session room. It:
   - Subscribes to audio tracks from nodes and runs STT via LiveKit Inference.
   - Receives transcript chunks from nodes doing on-device STT (phontology.transcript topic).
-  - Ingests all transcripts into Moss for per-node retrieval.
-  - Periodically generates LLM summaries and publishes them back on phontology.summary.
+  - Maintains a rolling per-node conversation summary, evolved incrementally each interval.
+  - Ingests every segment into Moss and surfaces semantically-relevant past moments.
+  - Publishes summaries (with a recent transcript window) back on phontology.summary.
 
 Run with:
     uv run python -m backend.agent start
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
+import uuid
+from collections import deque
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 from livekit import agents, rtc
@@ -21,8 +26,8 @@ from livekit.agents import AgentServer, AutoSubscribe, JobContext, inference
 from livekit.agents.stt import SpeechEventType
 from moss import DocumentInfo, MossClient, QueryOptions
 
-from .models import TranscriptChunk
-from .synthesizer import summarize_node
+from .models import NodeSummary, RelevantMoment, TranscriptChunk, TranscriptLine
+from .synthesizer import update_summary
 
 load_dotenv()
 
@@ -31,12 +36,38 @@ logger = logging.getLogger(__name__)
 TRANSCRIPT_TOPIC = "phontology.transcript"
 SUMMARY_TOPIC = "phontology.summary"
 SUMMARY_INTERVAL_SECS = 5.0
-MOSS_QUERY_TOP_K = 30
+RECENT_WINDOW = 25  # verbatim transcript lines kept for the dashboard detail view
+RELEVANT_TOP_K = 5  # Moss "relevant moments" surfaced per summary
 
 server = AgentServer()
 
 
+@dataclass
+class NodeState:
+    """Per-node conversation state held by the agent for the life of one session."""
+
+    node_id: str
+    started_at: float
+    recent: deque[TranscriptLine]
+    pending: list[TranscriptLine] = field(default_factory=list)
+    summary: NodeSummary | None = None
+    moss_session: object | None = None
+    session_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    loop_task: asyncio.Task | None = None
+
+    def add_line(self, line: TranscriptLine) -> None:
+        """Record a transcript line into both the bounded window and the pending batch."""
+        self.recent.append(line)
+        self.pending.append(line)
+
+    def drain_pending(self) -> list[TranscriptLine]:
+        """Atomically take and clear the lines accumulated since the last summary."""
+        lines, self.pending = self.pending, []
+        return lines
+
+
 def _moss_client() -> MossClient:
+    """Initialize the Moss client using project credentials from the environment."""
     return MossClient(
         os.environ["MOSS_PROJECT_ID"],
         os.environ["MOSS_PROJECT_KEY"],
@@ -49,9 +80,8 @@ async def phontology_session(ctx: JobContext) -> None:
     room = ctx.room
     moss = _moss_client()
 
-    # Mapping of node_id → Moss session (created lazily per node)
-    moss_sessions: dict[str, object] = {}
-    # Task handles kept alive until they finish
+    nodes: dict[str, NodeState] = {}
+    tracked_tracks: set[str] = set()
     background_tasks: set[asyncio.Task] = set()
 
     def _spawn(coro: object) -> asyncio.Task:
@@ -60,50 +90,116 @@ async def phontology_session(ctx: JobContext) -> None:
         t.add_done_callback(background_tasks.discard)
         return t
 
-    async def _get_moss_session(node_id: str) -> object:
-        if node_id not in moss_sessions:
-            # One Moss session per node, namespaced under the room
-            index_name = f"{room.name}-{node_id}"
-            moss_sessions[node_id] = await moss.session(index_name=index_name)
-            logger.info("Created Moss session for node %s (index=%s)", node_id, index_name)
-        return moss_sessions[node_id]
+    async def _get_moss_session(state: NodeState) -> object:
+        """Lazily create the per-node Moss session, guarded against concurrent creation."""
+        if state.moss_session is None:
+            async with state.session_lock:
+                if state.moss_session is None:
+                    index_name = f"{room.name}-{state.node_id}"
+                    state.moss_session = await moss.session(index_name=index_name)
+                    logger.info(
+                        "Created Moss session for node %s (index=%s)", state.node_id, index_name
+                    )
+        return state.moss_session
 
-    async def _ingest_transcript(node_id: str, text: str) -> None:
-        """Add a final transcript segment to the node's Moss index."""
-        session = await _get_moss_session(node_id)
-        doc_id = f"{node_id}:{time.time()}"
+    async def _ingest_to_moss(state: NodeState, line: TranscriptLine) -> None:
+        """Add a transcript line to the node's Moss index (full-history store)."""
+        session = await _get_moss_session(state)
         await session.add_docs(  # type: ignore[attr-defined]
-            [DocumentInfo(id=doc_id, text=text, metadata={"node_id": node_id})]
+            [
+                DocumentInfo(
+                    id=f"{state.node_id}:{line.timestamp}",
+                    text=line.text,
+                    metadata={
+                        "node_id": state.node_id,
+                        "ts": str(line.timestamp),
+                        "speaker": line.speaker or "",
+                    },
+                )
+            ]
         )
 
-    async def _summary_loop(node_id: str) -> None:
-        """Periodically query Moss for context and publish an LLM summary."""
-        await asyncio.sleep(SUMMARY_INTERVAL_SECS)  # give first window of audio time to arrive
-        while True:
-            session = await _get_moss_session(node_id)
-            try:
-                results = await session.query(  # type: ignore[attr-defined]
-                    "recent conversation topics and speakers",
-                    QueryOptions(top_k=MOSS_QUERY_TOP_K),
+    def _record_line(node_id: str, line: TranscriptLine) -> None:
+        """Buffer a transcript line and kick off its Moss ingestion."""
+        state = nodes.get(node_id)
+        if state is None:
+            return
+        state.add_line(line)
+        _spawn(_ingest_to_moss(state, line))
+
+    async def _query_relevant_moments(
+        state: NodeState, summary: NodeSummary
+    ) -> list[RelevantMoment]:
+        """Retrieve the most relevant past moments from Moss for the current topics."""
+        if state.moss_session is None or not summary.topics:
+            return []
+        query = ", ".join(summary.topics) or summary.one_line_summary
+        try:
+            result = await state.moss_session.query(  # type: ignore[attr-defined]
+                query, QueryOptions(top_k=RELEVANT_TOP_K)
+            )
+        except Exception:
+            logger.exception("Moss query failed for node %s", state.node_id)
+            return []
+
+        moments: list[RelevantMoment] = []
+        for doc in result.docs:
+            meta = getattr(doc, "metadata", None) or {}
+            ts: float | None = None
+            with contextlib.suppress(TypeError, ValueError):
+                ts = float(meta["ts"]) if meta.get("ts") else None
+            moments.append(
+                RelevantMoment(
+                    text=doc.text,
+                    speaker=meta.get("speaker") or None,
+                    timestamp=ts,
+                    score=getattr(doc, "score", 0.0),
                 )
-                context = "\n".join(doc.text for doc in results.docs)
-                summary = await summarize_node(node_id, context)
+            )
+        return moments
+
+    async def _summary_loop(node_id: str) -> None:
+        """Evolve and publish the node's rolling summary every interval."""
+        state = nodes[node_id]
+        await asyncio.sleep(SUMMARY_INTERVAL_SECS)  # let the first window of audio arrive
+        while True:
+            try:
+                new_lines = state.drain_pending()  # synchronous swap — race-free
+                summary = await update_summary(node_id, state.summary, new_lines)
+                summary.relevant_moments = await _query_relevant_moments(state, summary)
+                summary.recent_transcript = list(state.recent)
+                summary.started_at = state.started_at
+                state.summary = summary
                 await room.local_participant.send_text(
-                    summary.model_dump_json(),
-                    topic=SUMMARY_TOPIC,
+                    summary.model_dump_json(), topic=SUMMARY_TOPIC
                 )
                 logger.info("Published summary for node %s: %s", node_id, summary.one_line_summary)
             except Exception:
                 logger.exception("Failed to summarize node %s", node_id)
             await asyncio.sleep(SUMMARY_INTERVAL_SECS)
 
-    async def _process_audio_track(participant: rtc.RemoteParticipant, track: rtc.RemoteAudioTrack) -> None:
-        """Run STT on a node's audio track and ingest speaker-labeled transcripts into Moss.
+    def _ensure_node(node_id: str) -> NodeState:
+        """Register a participant as a node (idempotent) and start its summary loop."""
+        state = nodes.get(node_id)
+        if state is None:
+            logger.info("Tracking node: %s", node_id)
+            state = NodeState(
+                node_id=node_id,
+                started_at=time.time(),
+                recent=deque(maxlen=RECENT_WINDOW),
+            )
+            nodes[node_id] = state
+            state.loop_task = _spawn(_summary_loop(node_id))
+        return state
 
-        Uses LiveKit Inference (Deepgram Nova-3) with diarization enabled so each
-        transcript segment is tagged with a speaker_id, giving the LLM the speaker
-        context it needs to produce accurate participant breakdowns.
-        """
+    async def _process_audio_track(
+        participant: rtc.RemoteParticipant, track: rtc.RemoteAudioTrack
+    ) -> None:
+        """Run STT (LiveKit Inference, Deepgram Nova-3, diarization) and record lines."""
+        if track.sid in tracked_tracks:
+            return
+        tracked_tracks.add(track.sid)
+
         node_id = participant.identity
         logger.info("Starting STT for node %s", node_id)
 
@@ -122,11 +218,16 @@ async def phontology_session(ctx: JobContext) -> None:
                         text = alt.text.strip()
                         if not text:
                             continue
-                        # Prefix with speaker label so the LLM sees who said what.
-                        speaker = f"Speaker {alt.speaker_id}" if alt.speaker_id is not None else "Speaker ?"
-                        labeled = f"[{speaker}] {text}"
-                        logger.debug("STT [%s]: %s", node_id, labeled)
-                        _spawn(_ingest_transcript(node_id, labeled))
+                        speaker = str(alt.speaker_id) if alt.speaker_id is not None else None
+                        _record_line(
+                            node_id,
+                            TranscriptLine(
+                                line_id=f"stt-{uuid.uuid4().hex[:8]}",
+                                timestamp=time.time(),
+                                speaker=speaker,
+                                text=text,
+                            ),
+                        )
             finally:
                 await stt_stream.aclose()
 
@@ -140,27 +241,27 @@ async def phontology_session(ctx: JobContext) -> None:
         except Exception:
             logger.exception("Audio processing error for node %s", node_id)
 
-    # Track which nodes already have a summary loop running. A participant only
-    # counts as a node once it publishes audio or sends transcript chunks — this
-    # excludes view-only subscribers such as the dashboard.
-    summary_loops: dict[str, asyncio.Task] = {}
-
-    def _ensure_summary_loop(node_id: str) -> None:
-        if node_id not in summary_loops:
-            logger.info("Tracking node: %s", node_id)
-            summary_loops[node_id] = _spawn(_summary_loop(node_id))
-
     # Nodes doing on-device STT send TranscriptChunk JSON over this topic.
     _text_stream_tasks: set[asyncio.Task] = set()
 
     def _handle_transcript_stream(reader: object, participant_identity: str) -> None:
+        """Processes incoming TranscriptChunk JSON objects from a LiveKit text stream."""
+
         async def _read() -> None:
             try:
                 async for chunk_json in reader:  # type: ignore[attr-defined]
                     chunk = TranscriptChunk.model_validate_json(chunk_json)
                     if chunk.is_final and chunk.text.strip():
-                        _ensure_summary_loop(participant_identity)
-                        _spawn(_ingest_transcript(participant_identity, chunk.text.strip()))
+                        _ensure_node(participant_identity)
+                        _record_line(
+                            participant_identity,
+                            TranscriptLine(
+                                line_id=f"chunk-{uuid.uuid4().hex[:8]}",
+                                timestamp=chunk.timestamp,
+                                speaker=chunk.speaker,
+                                text=chunk.text.strip(),
+                            ),
+                        )
             except Exception:
                 logger.exception("Error reading transcript stream from %s", participant_identity)
 
@@ -177,8 +278,21 @@ async def phontology_session(ctx: JobContext) -> None:
         participant: rtc.RemoteParticipant,
     ) -> None:
         if track.kind == rtc.TrackKind.KIND_AUDIO:
-            _ensure_summary_loop(participant.identity)
+            _ensure_node(participant.identity)
             _spawn(_process_audio_track(participant, track))  # type: ignore[arg-type]
+
+    async def _shutdown() -> None:
+        """Cancel all per-node summary loops and clear state on session end."""
+        tasks = [s.loop_task for s in nodes.values() if s.loop_task]
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
+        nodes.clear()
+        logger.info("Agent shut down; cleared %d node loop(s)", len(tasks))
+
+    ctx.add_shutdown_callback(_shutdown)
 
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
 
@@ -186,7 +300,7 @@ async def phontology_session(ctx: JobContext) -> None:
     for participant in room.remote_participants.values():
         for pub in participant.track_publications.values():
             if pub.track and pub.track.kind == rtc.TrackKind.KIND_AUDIO:
-                _ensure_summary_loop(participant.identity)
+                _ensure_node(participant.identity)
                 _spawn(_process_audio_track(participant, pub.track))  # type: ignore[arg-type]
 
     logger.info("Agent ready in room: %s", room.name)
@@ -194,6 +308,7 @@ async def phontology_session(ctx: JobContext) -> None:
 
 
 def main_agent() -> None:
+    """Entrypoint to run the LiveKit AgentServer CLI."""
     agents.cli.run_app(server)
 
 
