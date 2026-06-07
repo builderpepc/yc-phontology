@@ -87,6 +87,10 @@ async def phontology_session(ctx: JobContext) -> None:
 
     nodes: dict[str, NodeState] = {}
     tracked_tracks: set[str] = set()
+    # node_id -> sid of the node's CURRENT audio track. On disconnect/reconnect a node
+    # republishes with a new sid; this lets a stale STT stream stop recording so the same
+    # utterance isn't transcribed twice into one node's transcript.
+    current_track: dict[str, str] = {}
     background_tasks: set[asyncio.Task] = set()
 
     def _spawn(coro: object) -> asyncio.Task:
@@ -206,6 +210,8 @@ async def phontology_session(ctx: JobContext) -> None:
         tracked_tracks.add(track.sid)
 
         node_id = participant.identity
+        # Mark this as the node's active track; any earlier stream for this node is now stale.
+        current_track[node_id] = track.sid
         logger.info("Starting STT for node %s", node_id)
 
         stt_instance = inference.STT(
@@ -218,6 +224,10 @@ async def phontology_session(ctx: JobContext) -> None:
         async def _drain_stt() -> None:
             try:
                 async for event in stt_stream:
+                    # A newer track for this node has superseded us — stop recording so the
+                    # same audio isn't double-transcribed (handles disconnect/reconnect).
+                    if current_track.get(node_id) != track.sid:
+                        continue
                     if event.type == SpeechEventType.FINAL_TRANSCRIPT:
                         alt = event.alternatives[0]
                         text = alt.text.strip()
