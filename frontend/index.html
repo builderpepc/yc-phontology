@@ -28,22 +28,26 @@
       background-size: 40px 40px;
       opacity: 0.4;
     }
-    .node-marker { position: absolute; transform: translate(-50%, -50%); cursor: pointer; transition: transform 0.15s; }
-    .node-marker:hover { transform: translate(-50%, -50%) scale(1.1); }
+    .node-marker { position: absolute; transform: translate(-50%, -50%); cursor: pointer; }
     .node-circle {
-      width: 44px; height: 44px; border-radius: 50%; background: #6366f1;
-      border: 3px solid #818cf8; display: flex; align-items: center; justify-content: center;
-      font-size: 0.65rem; font-weight: 700; text-align: center; line-height: 1.2; color: white;
-      box-shadow: 0 0 0 0 rgba(99,102,241,0.4);
+      width: 44px; height: 44px; border-radius: 50%; background: #475569;
+      border: 3px solid #64748b; display: flex; align-items: center; justify-content: center;
+      font-size: 0.65rem; font-weight: 700; text-align: center; line-height: 1.2; color: #cbd5e1;
+      box-shadow: 0 0 0 0 rgba(99,102,241,0.4); opacity: 0.62;
     }
-    .node-circle.active { animation: ring 1.5s ease-out infinite; }
+    .node-circle.online { background: #6366f1; border-color: #818cf8; color: white; opacity: 1; }
+    .node-circle.online.active { animation: ring 1.5s ease-out infinite; }
     @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(99,102,241,0.5); } 70% { box-shadow: 0 0 0 16px rgba(99,102,241,0); } 100% { box-shadow: 0 0 0 0 rgba(99,102,241,0); } }
     .speech-bubble {
       position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
       background: #1e293b; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.4rem 0.6rem;
-      font-size: 0.7rem; white-space: nowrap; max-width: 220px; white-space: normal;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.4); line-height: 1.4; color: #cbd5e1;
+      font-size: 0.7rem; width: max-content; min-width: 96px; max-width: 240px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4); line-height: 1.35; color: #cbd5e1;
+      text-align: center; transition: transform 0.15s, border-color 0.15s;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
+    .node-marker:hover .speech-bubble { transform: translateX(-50%) scale(1.04); border-color: #6366f1; }
+    .speech-bubble.offline { color: #94a3b8; border-color: #475569; }
     .speech-bubble::after {
       content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
       border: 6px solid transparent; border-top-color: #334155;
@@ -55,6 +59,8 @@
     .panel-header { padding: 1rem; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: start; }
     .panel-header h2 { font-size: 1rem; font-weight: 700; }
     .close-btn { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 1.25rem; line-height: 1; padding: 0; }
+    .remove-node-btn { margin-top: 0.55rem; background: #3f1d24; color: #fca5a5; border: 1px solid #7f1d1d; border-radius: 0.45rem; padding: 0.35rem 0.55rem; font-size: 0.75rem; cursor: pointer; }
+    .remove-node-btn:hover { background: #4c1d24; }
     .panel-body { padding: 1rem; flex: 1; }
     .section { margin-bottom: 1.25rem; }
     .section h3 { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 0.5rem; }
@@ -121,6 +127,7 @@
       <div>
         <h2 id="panelNodeName">Node</h2>
         <div class="updated" id="panelUpdated"></div>
+        <button class="remove-node-btn" id="removeNodeBtn" type="button">Remove node</button>
       </div>
       <button class="close-btn" id="closePanel">✕</button>
     </div>
@@ -157,13 +164,19 @@
   // State
   let nodeConfigs = {};  // node_id → {name, location_x, location_y}
   let nodeSummaries = {}; // node_id → summary object
+  let onlineNodes = new Set();
   let selectedNodeId = null;
+  let apiBaseUrl = '';
+  let currentSessionId = '';
+  let room = null;
 
   // ---- Setup ----
   $('connectBtn').addEventListener('click', async () => {
     const apiUrl = $('apiUrl').value.trim().replace(/\/$/, '');
     const sessionId = $('sessionId').value.trim();
     if (!sessionId) return;
+    apiBaseUrl = apiUrl;
+    currentSessionId = sessionId;
 
     $('connectBtn').disabled = true;
     try {
@@ -191,16 +204,36 @@
 
   // ---- LiveKit ----
   async function connectLiveKit(url, token, roomName) {
-    const room = new Room();
+    room = new Room();
 
     room.on(RoomEvent.Connected, () => {
       $('headerDot').className = 'dot live';
       $('headerStatus').textContent = 'Live — ' + roomName;
+      onlineNodes = new Set(
+        [...room.remoteParticipants.keys()].filter(id => nodeConfigs[id])
+      );
+      renderNodes();
     });
 
     room.on(RoomEvent.Disconnected, () => {
       $('headerDot').className = 'dot';
       $('headerStatus').textContent = 'Disconnected';
+      onlineNodes.clear();
+      renderNodes();
+    });
+
+    room.on(RoomEvent.ParticipantConnected, participant => {
+      if (!nodeConfigs[participant.identity]) return;
+      onlineNodes.add(participant.identity);
+      updateNodeDisplay(participant.identity);
+      if (selectedNodeId === participant.identity) renderDetailPanel(participant.identity);
+    });
+
+    room.on(RoomEvent.ParticipantDisconnected, participant => {
+      if (!nodeConfigs[participant.identity]) return;
+      onlineNodes.delete(participant.identity);
+      updateNodeDisplay(participant.identity);
+      if (selectedNodeId === participant.identity) renderDetailPanel(participant.identity);
     });
 
     // Receive node summaries from agent
@@ -232,22 +265,30 @@
 
       const shortName = cfg.name.length > 10 ? cfg.name.slice(0, 9) + '…' : cfg.name;
       marker.innerHTML = `
-        <div class="speech-bubble" id="bubble-${nodeId}">Listening…</div>
+        <div class="speech-bubble offline" id="bubble-${nodeId}">Offline</div>
         <div class="node-circle" id="circle-${nodeId}">${shortName}</div>
       `;
       marker.addEventListener('click', () => openDetailPanel(nodeId));
       fp.appendChild(marker);
+      updateNodeDisplay(nodeId);
     }
   }
 
   function updateNodeDisplay(nodeId) {
     const summary = nodeSummaries[nodeId];
-    if (!summary) return;
-
+    const online = onlineNodes.has(nodeId);
     const bubble = $(`bubble-${nodeId}`);
     const circle = $(`circle-${nodeId}`);
-    if (bubble) bubble.textContent = summary.one_line_summary;
-    if (circle) circle.classList.add('active');
+    if (bubble) {
+      bubble.textContent = online
+        ? (summary ? summary.one_line_summary : 'Listening…')
+        : 'Offline';
+      bubble.classList.toggle('offline', !online);
+    }
+    if (circle) {
+      circle.classList.toggle('online', online);
+      circle.classList.toggle('active', online && !!summary);
+    }
   }
 
   // ---- Detail panel ----
@@ -260,11 +301,20 @@
   function renderDetailPanel(nodeId) {
     const cfg = nodeConfigs[nodeId];
     const summary = nodeSummaries[nodeId];
+    const online = onlineNodes.has(nodeId);
 
     $('panelNodeName').textContent = cfg ? cfg.name : nodeId;
-    $('panelUpdated').textContent = summary
-      ? 'Updated ' + new Date(summary.updated_at * 1000).toLocaleTimeString()
-      : '';
+
+    const startStr = summary && summary.started_at ? 'Started ' + new Date(summary.started_at * 1000).toLocaleTimeString() : '';
+    let statusText = online
+      ? (summary ? 'Online' : 'Online · waiting for speech')
+      : 'Offline';
+
+    if (online && summary && summary.updated_at) {
+      statusText += ' · Updated ' + new Date(summary.updated_at * 1000).toLocaleTimeString();
+    }
+
+    $('panelUpdated').textContent = [statusText, startStr].filter(Boolean).join(' · ');
     $('panelSummary').textContent = summary ? summary.one_line_summary : 'Waiting for data…';
 
     const topicsEl = $('panelTopics');
@@ -347,6 +397,31 @@
     }
     moments.forEach(m => el.appendChild(lineRow('moment-line', m.timestamp, m.speaker, m.text, m.score)));
   }
+
+  async function removeSelectedNode() {
+    if (!selectedNodeId || !currentSessionId || !apiBaseUrl) return;
+    const cfg = nodeConfigs[selectedNodeId];
+    const label = cfg ? cfg.name : selectedNodeId;
+    if (!window.confirm(`Remove node "${label}" from this session?`)) return;
+
+    const res = await fetch(`${apiBaseUrl}/sessions/${currentSessionId}/nodes/${selectedNodeId}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      alert(body.detail || 'Failed to remove node');
+      return;
+    }
+
+    delete nodeConfigs[selectedNodeId];
+    delete nodeSummaries[selectedNodeId];
+    onlineNodes.delete(selectedNodeId);
+    $('detailPanel').classList.remove('open');
+    selectedNodeId = null;
+    renderNodes();
+  }
+
+  $('removeNodeBtn').addEventListener('click', removeSelectedNode);
 
   $('closePanel').addEventListener('click', () => {
     $('detailPanel').classList.remove('open');

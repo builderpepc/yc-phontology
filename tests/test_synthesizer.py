@@ -133,6 +133,9 @@ async def test_update_summary_merges_previous_and_new():
     assert "harvest" in result.topics
     # Inspect the user message sent to the LLM: must contain prior context + new line.
     user_msg = client.chat.completions.parse.call_args.kwargs["messages"][1]["content"]
+    system_msg = client.chat.completions.parse.call_args.kwargs["messages"][0]["content"]
     assert "Talking about canoes." in user_msg
     assert "canoes" in user_msg
     assert "Now about the harvest." in user_msg
+    assert "This table is talking about startup ideas" in system_msg
+    assert "Discussing a speaker's experience at a previous event" in system_msg

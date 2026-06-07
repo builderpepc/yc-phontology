@@ -10,10 +10,10 @@ Run with:
 import os
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from livekit import api
 from pydantic import BaseModel
@@ -162,6 +162,27 @@ async def register_node(session_id: str, req: RegisterNodeRequest) -> RegisterNo
         token=token,
         livekit_url=os.environ["LIVEKIT_URL"],
     )
+
+
+@app.delete("/sessions/{session_id}/nodes/{node_id}", status_code=204)
+async def deregister_node(session_id: str, node_id: str) -> Response:
+    """Remove a node from the session and disconnect it from the room if present."""
+    session = _sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if node_id not in session.nodes:
+        raise HTTPException(status_code=404, detail="Node not found")
+
+    del session.nodes[node_id]
+
+    # Best-effort disconnect. If the node is already offline, deregistration still succeeds.
+    async with _livekit_api() as lk:
+        with suppress(Exception):
+            await lk.room.remove_participant(
+                api.RoomParticipantIdentity(room=session.room_name, identity=node_id)
+            )
+
+    return Response(status_code=204)
 
 
 @app.get("/sessions/{session_id}/frontend-token", response_model=FrontendTokenResponse)

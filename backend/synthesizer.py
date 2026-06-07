@@ -25,6 +25,10 @@ def _get_client() -> AsyncOpenAI:
 _SYSTEM_PROMPT = (
     "You are analyzing a real-time transcript from a microphone node at an event venue. "
     "Generate a concise, accurate summary of the conversation. "
+    "The one_line_summary must be a very short dashboard label, usually 5-9 words. "
+    "Examples: 'This table is talking about startup ideas'; "
+    "'Discussing a speaker's experience at a previous event'; "
+    "'Comparing demo feedback and next steps'. "
     "Base your analysis only on the provided transcript text."
 )
 
@@ -32,7 +36,11 @@ _UPDATE_SYSTEM_PROMPT = (
     "You maintain a CUMULATIVE summary of an ongoing conversation captured by a microphone "
     "node at an event venue. You are given your PREVIOUS summary and only the NEW transcript "
     "lines since then. Produce an updated summary reflecting the WHOLE conversation so far.\n"
-    "- one_line_summary: describe the entire conversation so far, not just the latest lines.\n"
+    "- one_line_summary: describe the entire conversation so far, not just the latest lines. "
+    "Make it a very short dashboard label, usually 5-9 words, with no long clauses. "
+    "Examples: 'This table is talking about startup ideas'; "
+    "'Discussing a speaker's experience at a previous event'; "
+    "'Comparing demo feedback and next steps'.\n"
     "- topics: keep still-relevant prior topics, add new ones, drop only clearly abandoned "
     "ones; keep to roughly the 8 most salient.\n"
     "- participants: update existing speaker descriptions as you learn more; do not invent "
