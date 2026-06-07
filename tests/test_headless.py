@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from node_client.headless import (
     NodeRegistration,
     build_arg_parser,
@@ -33,6 +35,12 @@ def test_register_node_parses_response():
     assert reg.node_id == "node-abcd1234"
     assert reg.token == "jwt-token"
     assert reg.livekit_url == "wss://x.livekit.cloud"
+
+
+def test_register_node_exits_on_network_error():
+    with patch("node_client.headless._post_json", side_effect=OSError("connection refused")):
+        with pytest.raises(SystemExit):
+            register_node("http://localhost:8000", "sess-1", "Pi 1", 0.5, 0.5)
 
 
 def test_arg_parser_parses_required_args():

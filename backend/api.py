@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from livekit import api
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from .models import NodeConfig, NodeLocation, Session
 
@@ -71,6 +71,18 @@ def _make_token(
 class CreateSessionRequest(BaseModel):
     name: str
     floorplan_url: str | None = None
+
+    @field_validator("floorplan_url")
+    @classmethod
+    def _validate_floorplan_url(cls, v: str | None) -> str | None:
+        """Reject non-http(s) or oversized URLs before they reach any client."""
+        if v is None:
+            return v
+        if len(v) > 2048:
+            raise ValueError("floorplan_url too long")
+        if not (v.startswith("http://") or v.startswith("https://")):
+            raise ValueError("floorplan_url must be an http(s) URL")
+        return v
 
 
 class CreateSessionResponse(BaseModel):

@@ -62,14 +62,21 @@ def _post_json(url: str, body: dict) -> dict:
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"}, method="POST"
     )
-    with urllib.request.urlopen(req) as resp:
+    with urllib.request.urlopen(req, timeout=10) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def register_node(api_url: str, session_id: str, name: str, x: float, y: float) -> NodeRegistration:
-    """Register this node with the API and return its credentials."""
+    """Register this node with the API and return its credentials.
+
+    Exits fast with a clear message if the API is unreachable, so an unattended
+    node fails visibly instead of hanging or dumping a traceback.
+    """
     url, body = build_register_request(api_url, session_id, name, x, y)
-    resp = _post_json(url, body)
+    try:
+        resp = _post_json(url, body)
+    except OSError as exc:  # URLError/HTTPError/timeout are all OSError subclasses
+        raise SystemExit(f"Failed to register with API at {url}: {exc}") from exc
     return NodeRegistration(
         node_id=resp["node_id"],
         token=resp["token"],
