@@ -70,11 +70,13 @@ def _make_token(
 
 class CreateSessionRequest(BaseModel):
     name: str
+    floorplan_url: str | None = None
 
 
 class CreateSessionResponse(BaseModel):
     session_id: str
     room_name: str
+    floorplan_url: str | None = None
 
 
 class RegisterNodeRequest(BaseModel):
@@ -121,8 +123,13 @@ async def create_session(req: CreateSessionRequest) -> CreateSessionResponse:
         room_name=room_name,
         nodes={},
         created_at=time.time(),
+        floorplan_url=req.floorplan_url,
     )
-    return CreateSessionResponse(session_id=session_id, room_name=room_name)
+    return CreateSessionResponse(
+        session_id=session_id,
+        room_name=room_name,
+        floorplan_url=req.floorplan_url,
+    )
 
 
 @app.get("/sessions/{session_id}", response_model=Session)
