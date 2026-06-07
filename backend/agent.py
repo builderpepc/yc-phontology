@@ -21,8 +21,8 @@ from livekit.agents import AgentServer, AutoSubscribe, JobContext, inference
 from livekit.agents.stt import SpeechEventType
 from moss import DocumentInfo, MossClient, QueryOptions
 
-from .models import TranscriptChunk
 from .synthesizer import summarize_node
+from .transcripts import NodeTranscripts, decode_transcript_chunk
 
 load_dotenv()
 
@@ -32,6 +32,7 @@ TRANSCRIPT_TOPIC = "phontology.transcript"
 SUMMARY_TOPIC = "phontology.summary"
 SUMMARY_INTERVAL_SECS = 5.0
 MOSS_QUERY_TOP_K = 30
+RECENT_TRANSCRIPTS_MAXLEN = 20
 
 server = AgentServer()
 
@@ -51,6 +52,8 @@ async def phontology_session(ctx: JobContext) -> None:
 
     # Mapping of node_id → Moss session (created lazily per node)
     moss_sessions: dict[str, object] = {}
+    # Recent transcript lines per node, for the dashboard detail view.
+    node_transcripts: dict[str, NodeTranscripts] = {}
     # Task handles kept alive until they finish
     background_tasks: set[asyncio.Task] = set()
 
@@ -69,7 +72,10 @@ async def phontology_session(ctx: JobContext) -> None:
         return moss_sessions[node_id]
 
     async def _ingest_transcript(node_id: str, text: str) -> None:
-        """Add a final transcript segment to the node's Moss index."""
+        """Add a final transcript segment to the node's Moss index and recent buffer."""
+        node_transcripts.setdefault(node_id, NodeTranscripts(RECENT_TRANSCRIPTS_MAXLEN)).add(
+            text, time.time()
+        )
         session = await _get_moss_session(node_id)
         doc_id = f"{node_id}:{time.time()}"
         await session.add_docs(  # type: ignore[attr-defined]
@@ -88,6 +94,9 @@ async def phontology_session(ctx: JobContext) -> None:
                 )
                 context = "\n".join(doc.text for doc in results.docs)
                 summary = await summarize_node(node_id, context)
+                recent = node_transcripts.get(node_id)
+                if recent is not None:
+                    summary = summary.model_copy(update={"recent_transcripts": recent.entries()})
                 await room.local_participant.send_text(
                     summary.model_dump_json(),
                     topic=SUMMARY_TOPIC,
@@ -97,7 +106,9 @@ async def phontology_session(ctx: JobContext) -> None:
                 logger.exception("Failed to summarize node %s", node_id)
             await asyncio.sleep(SUMMARY_INTERVAL_SECS)
 
-    async def _process_audio_track(participant: rtc.RemoteParticipant, track: rtc.RemoteAudioTrack) -> None:
+    async def _process_audio_track(
+        participant: rtc.RemoteParticipant, track: rtc.RemoteAudioTrack
+    ) -> None:
         """Run STT on a node's audio track and ingest speaker-labeled transcripts into Moss.
 
         Uses LiveKit Inference (Deepgram Nova-3) with diarization enabled so each
@@ -123,7 +134,11 @@ async def phontology_session(ctx: JobContext) -> None:
                         if not text:
                             continue
                         # Prefix with speaker label so the LLM sees who said what.
-                        speaker = f"Speaker {alt.speaker_id}" if alt.speaker_id is not None else "Speaker ?"
+                        speaker = (
+                            f"Speaker {alt.speaker_id}"
+                            if alt.speaker_id is not None
+                            else "Speaker ?"
+                        )
                         labeled = f"[{speaker}] {text}"
                         logger.debug("STT [%s]: %s", node_id, labeled)
                         _spawn(_ingest_transcript(node_id, labeled))
@@ -146,10 +161,10 @@ async def phontology_session(ctx: JobContext) -> None:
     def _handle_transcript_stream(reader: object, participant_identity: str) -> None:
         async def _read() -> None:
             try:
-                async for chunk_json in reader:  # type: ignore[attr-defined]
-                    chunk = TranscriptChunk.model_validate_json(chunk_json)
-                    if chunk.is_final and chunk.text.strip():
-                        _spawn(_ingest_transcript(participant_identity, chunk.text.strip()))
+                raw = await reader.read_all()  # type: ignore[attr-defined]
+                chunk = decode_transcript_chunk(raw)
+                if chunk is not None:
+                    _spawn(_ingest_transcript(participant_identity, chunk.text.strip()))
             except Exception:
                 logger.exception("Error reading transcript stream from %s", participant_identity)
 
