@@ -26,6 +26,7 @@ class Session(BaseModel):
     room_name: str
     nodes: dict[str, NodeConfig]
     created_at: float
+    floorplan_url: str | None = None
 
 
 class ParticipantBreakdown(BaseModel):
@@ -35,6 +36,14 @@ class ParticipantBreakdown(BaseModel):
     description: str
 
 
+class TranscriptEntry(BaseModel):
+    """One recent transcript line shown in the dashboard detail view."""
+
+    speaker: str | None
+    text: str
+    ts: float
+
+
 class NodeSummary(BaseModel):
     """LLM-generated summary of a node's current conversation."""
 
@@ -42,6 +51,7 @@ class NodeSummary(BaseModel):
     one_line_summary: str
     topics: list[str]
     participants: list[ParticipantBreakdown]
+    recent_transcripts: list[TranscriptEntry] = []
     updated_at: float = 0.0
 
 
