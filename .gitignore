@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+logs/
+fixtures/*.wav
+.playwright-mcp/
+dashboard-*.png

@@ -23,6 +23,13 @@ We are building Phontology, a platform enabling companies who host in-person eve
   * If the user clicks on a node/speech bubble, they can see a **detailed view** of that node, including recent transcript entries, and a structured overview of the context. This will include a list of specific topics, and a breakdown of the participants in the conversation.  
   * The frontend will be **mobile-responsive**, supporting both desktop and mobile. 
 
+## Implementation Status
+
+Verified end-to-end (audio → STT → Moss → OpenAI → dashboard) on 2026-06-06. See `SETUP.md` for how to run and smoke-test.
+
+* **Built & verified:** FastAPI backend (`backend/api.py`) with session/node/token management and automatic agent dispatch; LiveKit agent worker (`backend/agent.py`) doing STT via **LiveKit Inference (Deepgram Nova-3) with speaker diarization**, Moss ingestion, and OpenAI summarization; browser node client and dashboard; headless audio node (`tools/node_headless.py`, also the Linux/Pi node) and a headless summary observer (`tools/observe_summaries.py`).
+* **Not yet built:** on-device STT path *sender* (the agent already receives transcript chunks on `phontology.transcript`, but no node emits them yet); configurable/uploadable floor plan (currently a fixed grid with manually-placed node coordinates); raw recent-transcript entries in the detail view (only the structured summary is shown); dashboard mobile-responsiveness; session persistence (in-memory only).
+
 ## Documentation
 
 * LiveKit  

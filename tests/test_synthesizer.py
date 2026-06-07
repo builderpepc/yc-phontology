@@ -45,10 +45,9 @@ async def test_summarize_node_calls_openai():
     mock_response.choices = [MagicMock(message=MagicMock(parsed=mock_parsed))]
 
     mock_client = MagicMock()
-    mock_client.beta = MagicMock()
-    mock_client.beta.chat = MagicMock()
-    mock_client.beta.chat.completions = MagicMock()
-    mock_client.beta.chat.completions.parse = AsyncMock(return_value=mock_response)
+    mock_client.chat = MagicMock()
+    mock_client.chat.completions = MagicMock()
+    mock_client.chat.completions.parse = AsyncMock(return_value=mock_response)
 
     with patch.object(synthesizer, "_get_client", return_value=mock_client):
         result = await synthesizer.summarize_node("node-3", "So how much does AWS cost?")
@@ -57,4 +56,4 @@ async def test_summarize_node_calls_openai():
     assert result.one_line_summary == "Developers discussing cloud pricing."
     assert "cloud" in result.topics
     assert result.updated_at > 0
-    mock_client.beta.chat.completions.parse.assert_awaited_once()
+    mock_client.chat.completions.parse.assert_awaited_once()
