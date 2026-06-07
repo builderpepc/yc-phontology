@@ -47,12 +47,13 @@ def test_transcript_chunk_roundtrip():
 
 
 def test_transcript_line_roundtrip():
-    line = TranscriptLine(timestamp=10.0, speaker="0", text="hi")
+    line = TranscriptLine(line_id="stt-abc123", timestamp=10.0, speaker="0", text="hi")
     recovered = TranscriptLine.model_validate_json(line.model_dump_json())
+    assert recovered.line_id == "stt-abc123"
     assert recovered.speaker == "0"
     assert recovered.text == "hi"
     # speaker optional
-    assert TranscriptLine(timestamp=1.0, text="x").speaker is None
+    assert TranscriptLine(line_id="l1", timestamp=1.0, text="x").speaker is None
 
 
 def test_relevant_moment_roundtrip():
@@ -71,7 +72,9 @@ def test_node_summary_with_detail_roundtrip():
         one_line_summary="Cumulative discussion.",
         topics=["A"],
         participants=[ParticipantBreakdown(label="Speaker 0", description="host")],
-        recent_transcript=[TranscriptLine(timestamp=2.0, speaker="0", text="hello there")],
+        recent_transcript=[
+            TranscriptLine(line_id="stt-1", timestamp=2.0, speaker="0", text="hello there")
+        ],
         relevant_moments=[RelevantMoment(text="earlier point", timestamp=1.0, score=0.5)],
         started_at=100.0,
         updated_at=200.0,

@@ -122,7 +122,11 @@ async def test_update_summary_merges_previous_and_new():
         started_at=100.0,
         updated_at=100.0,
     )
-    new_lines = [TranscriptLine(timestamp=200.0, speaker="0", text="Now about the harvest.")]
+    new_lines = [
+        TranscriptLine(
+            line_id="stt-h1", timestamp=200.0, speaker="0", text="Now about the harvest."
+        )
+    ]
     client = _mock_client(one_liner="Canoes, then the harvest.", topics=["canoes", "harvest"])
 
     with patch.object(synthesizer, "_get_client", return_value=client):

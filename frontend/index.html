@@ -165,6 +165,7 @@
   let nodeConfigs = {};  // node_id → {name, location_x, location_y}
   let nodeSummaries = {}; // node_id → summary object
   let onlineNodes = new Set();
+  let nodeTranscripts = {}; // node_id → Map(line_id → line)
   let selectedNodeId = null;
   let apiBaseUrl = '';
   let currentSessionId = '';
@@ -242,6 +243,23 @@
       try {
         const summary = JSON.parse(json);
         nodeSummaries[summary.node_id] = summary;
+
+        // Merge new transcript lines into our per-node map for deduplication
+        if (!nodeTranscripts[summary.node_id]) {
+          nodeTranscripts[summary.node_id] = new Map();
+        }
+        const transcriptMap = nodeTranscripts[summary.node_id];
+        (summary.recent_transcript || []).forEach(line => {
+          transcriptMap.set(line.line_id, line);
+        });
+
+        // Bounded window: keep only the latest 50 unique lines
+        if (transcriptMap.size > 50) {
+          const sorted = [...transcriptMap.entries()].sort((a, b) => a[1].timestamp - b[1].timestamp);
+          const toRemove = sorted.slice(0, sorted.length - 50);
+          toRemove.forEach(([id]) => transcriptMap.delete(id));
+        }
+
         updateNodeDisplay(summary.node_id);
         if (selectedNodeId === summary.node_id) renderDetailPanel(summary.node_id);
       } catch (_) {}
@@ -376,7 +394,11 @@
 
   function renderTranscript(summary) {
     const el = $('panelTranscript');
-    const lines = (summary && summary.recent_transcript) || [];
+    if (!selectedNodeId) return;
+
+    const transcriptMap = nodeTranscripts[selectedNodeId];
+    const lines = transcriptMap ? [...transcriptMap.values()].sort((a, b) => a.timestamp - b.timestamp) : [];
+
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     el.innerHTML = '';
     if (!lines.length) {

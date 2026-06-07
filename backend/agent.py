@@ -16,6 +16,7 @@ import contextlib
 import logging
 import os
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -80,6 +81,7 @@ async def phontology_session(ctx: JobContext) -> None:
     moss = _moss_client()
 
     nodes: dict[str, NodeState] = {}
+    tracked_tracks: set[str] = set()
     background_tasks: set[asyncio.Task] = set()
 
     def _spawn(coro: object) -> asyncio.Task:
@@ -194,6 +196,10 @@ async def phontology_session(ctx: JobContext) -> None:
         participant: rtc.RemoteParticipant, track: rtc.RemoteAudioTrack
     ) -> None:
         """Run STT (LiveKit Inference, Deepgram Nova-3, diarization) and record lines."""
+        if track.sid in tracked_tracks:
+            return
+        tracked_tracks.add(track.sid)
+
         node_id = participant.identity
         logger.info("Starting STT for node %s", node_id)
 
@@ -215,7 +221,12 @@ async def phontology_session(ctx: JobContext) -> None:
                         speaker = str(alt.speaker_id) if alt.speaker_id is not None else None
                         _record_line(
                             node_id,
-                            TranscriptLine(timestamp=time.time(), speaker=speaker, text=text),
+                            TranscriptLine(
+                                line_id=f"stt-{uuid.uuid4().hex[:8]}",
+                                timestamp=time.time(),
+                                speaker=speaker,
+                                text=text,
+                            ),
                         )
             finally:
                 await stt_stream.aclose()
@@ -235,6 +246,7 @@ async def phontology_session(ctx: JobContext) -> None:
 
     def _handle_transcript_stream(reader: object, participant_identity: str) -> None:
         """Processes incoming TranscriptChunk JSON objects from a LiveKit text stream."""
+
         async def _read() -> None:
             try:
                 async for chunk_json in reader:  # type: ignore[attr-defined]
@@ -244,6 +256,7 @@ async def phontology_session(ctx: JobContext) -> None:
                         _record_line(
                             participant_identity,
                             TranscriptLine(
+                                line_id=f"chunk-{uuid.uuid4().hex[:8]}",
                                 timestamp=chunk.timestamp,
                                 speaker=chunk.speaker,
                                 text=chunk.text.strip(),

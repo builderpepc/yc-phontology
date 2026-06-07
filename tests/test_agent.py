@@ -11,7 +11,7 @@ def _state() -> NodeState:
 
 
 def _line(i: int) -> TranscriptLine:
-    return TranscriptLine(timestamp=float(i), speaker="0", text=f"line {i}")
+    return TranscriptLine(line_id=f"l{i}", timestamp=float(i), speaker="0", text=f"line {i}")
 
 
 def test_add_line_populates_recent_and_pending():

@@ -38,6 +38,7 @@ class ParticipantBreakdown(BaseModel):
 class TranscriptLine(BaseModel):
     """One verbatim, speaker-labeled transcript segment from a node."""
 
+    line_id: str
     timestamp: float
     speaker: str | None = None
     text: str
