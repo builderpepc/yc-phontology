@@ -66,6 +66,7 @@ class NodeState:
 
 
 def _moss_client() -> MossClient:
+    """Initialize the Moss client using project credentials from the environment."""
     return MossClient(
         os.environ["MOSS_PROJECT_ID"],
         os.environ["MOSS_PROJECT_KEY"],
@@ -233,6 +234,7 @@ async def phontology_session(ctx: JobContext) -> None:
     _text_stream_tasks: set[asyncio.Task] = set()
 
     def _handle_transcript_stream(reader: object, participant_identity: str) -> None:
+        """Processes incoming TranscriptChunk JSON objects from a LiveKit text stream."""
         async def _read() -> None:
             try:
                 async for chunk_json in reader:  # type: ignore[attr-defined]
@@ -293,6 +295,7 @@ async def phontology_session(ctx: JobContext) -> None:
 
 
 def main_agent() -> None:
+    """Entrypoint to run the LiveKit AgentServer CLI."""
     agents.cli.run_app(server)
 
 

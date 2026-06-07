@@ -74,6 +74,7 @@ Verified end-to-end (audio → STT → Moss → OpenAI → dashboard) on 2026-06
   * General [documentation](https://developers.openai.com/api/docs)  
   * [Structured outputs API](https://developers.openai.com/api/docs/guides/structured-outputs)  
   * [Python SDK](https://github.com/openai/openai-python)  
+  * Current recommended small model for structured-output summarization: **gpt-5.4-mini**.
   * We will use OpenAI models for summarization, but **not** for voice, embeddings, or other purposes.  
 * Claude Code references  
   * .mcp.json docs: [https://code.claude.com/docs/en/mcp](https://code.claude.com/docs/en/mcp) (use if adding more MCPs to the project for developer use)

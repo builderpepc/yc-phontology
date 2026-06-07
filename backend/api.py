@@ -44,6 +44,7 @@ app.add_middleware(
 
 
 def _livekit_api() -> api.LiveKitAPI:
+    """Initialize the LiveKit API client using environment credentials."""
     return api.LiveKitAPI(
         url=os.environ["LIVEKIT_URL"],
         api_key=os.environ["LIVEKIT_API_KEY"],
@@ -58,6 +59,7 @@ def _make_token(
     can_publish: bool,
     can_subscribe: bool,
 ) -> str:
+    """Mints a JWT access token for a specific identity in a LiveKit room."""
     token = (
         api.AccessToken(os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"])
         .with_identity(identity)
@@ -202,6 +204,7 @@ async def get_frontend_token(session_id: str) -> FrontendTokenResponse:
 
 
 def main_api() -> None:
+    """Entrypoint to run the FastAPI server via uvicorn."""
     import uvicorn
 
     uvicorn.run("backend.api:app", host="0.0.0.0", port=8000, reload=True)
