@@ -61,3 +61,39 @@ def test_deregister_node_not_found():
 
     assert res.status_code == 404
     assert res.json()["detail"] == "Node not found"
+
+
+def test_update_node_location_updates_config():
+    api_module._sessions.clear()
+    api_module._sessions["session-1"] = _session()
+
+    client = TestClient(api_module.app)
+    res = client.patch(
+        "/sessions/session-1/nodes/node-1",
+        json={"location_x": 0.1, "location_y": 0.9},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["location"] == {"x": 0.1, "y": 0.9}
+    loc = api_module._sessions["session-1"].nodes["node-1"].location
+    assert (loc.x, loc.y) == (0.1, 0.9)
+
+
+def test_update_node_location_not_found():
+    api_module._sessions.clear()
+    api_module._sessions["session-1"] = _session()
+
+    client = TestClient(api_module.app)
+    assert (
+        client.patch(
+            "/sessions/session-1/nodes/missing", json={"location_x": 0.1, "location_y": 0.2}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            "/sessions/missing/nodes/node-1", json={"location_x": 0.1, "location_y": 0.2}
+        ).status_code
+        == 404
+    )

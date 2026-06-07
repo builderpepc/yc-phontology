@@ -28,7 +28,9 @@
       background-size: 40px 40px;
       opacity: 0.4;
     }
-    .node-marker { position: absolute; transform: translate(-50%, -50%); cursor: pointer; }
+    .node-marker { position: absolute; transform: translate(-50%, -50%); cursor: grab; user-select: none; touch-action: none; }
+    .node-marker.dragging { cursor: grabbing; z-index: 10; }
+    .node-marker.dragging .speech-bubble { opacity: 0; }
     .node-circle {
       width: 44px; height: 44px; border-radius: 50%; background: #475569;
       border: 3px solid #64748b; display: flex; align-items: center; justify-content: center;
@@ -90,6 +92,37 @@
     input:focus { outline: none; border-color: #6366f1; }
     .submit-btn { width: 100%; padding: 0.75rem; background: #6366f1; color: white; border: none; border-radius: 0.5rem; font-size: 1rem; font-weight: 600; cursor: pointer; }
     .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* ---- Header Add Node button ---- */
+    .add-node-btn { background: #6366f1; color: white; border: none; border-radius: 0.5rem; padding: 0.45rem 0.85rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+    .add-node-btn:hover { background: #4f46e5; }
+    .header-actions { display: flex; align-items: center; gap: 1rem; }
+
+    /* ---- Show QR button (detail panel) ---- */
+    .qr-node-btn { margin-top: 0.55rem; margin-left: 0.4rem; background: #1e3a5f; color: #93c5fd; border: 1px solid #1d4ed8; border-radius: 0.45rem; padding: 0.35rem 0.55rem; font-size: 0.75rem; cursor: pointer; }
+    .qr-node-btn:hover { background: #24456e; }
+
+    /* ---- Modals (Add Node + QR) ---- */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: none; align-items: center; justify-content: center; z-index: 200; padding: 1rem; }
+    .modal-overlay.open { display: flex; }
+    .modal-card { background: #1e293b; border-radius: 1rem; padding: 1.75rem; width: 100%; max-width: 420px; }
+    .modal-card h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: 1.1rem; }
+    .modal-card .row { display: flex; gap: 0.75rem; }
+    .modal-card .row > div { flex: 1; }
+    .modal-actions { display: flex; gap: 0.6rem; margin-top: 0.5rem; }
+    .modal-actions button { flex: 1; padding: 0.7rem; border-radius: 0.5rem; border: none; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+    .btn-primary { background: #6366f1; color: white; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+
+    /* ---- QR display ---- */
+    .qr-canvas-wrap { background: white; padding: 0.75rem; border-radius: 0.75rem; display: flex; justify-content: center; margin: 0 auto 1rem; width: max-content; }
+    .qr-hint { font-size: 0.82rem; color: #94a3b8; line-height: 1.45; margin-bottom: 0.9rem; text-align: center; }
+    .qr-hint strong { color: #e2e8f0; }
+    .qr-link-row { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .qr-link-row input { margin-bottom: 0; font-size: 0.72rem; font-family: monospace; }
+    .qr-copy-btn { flex-shrink: 0; background: #334155; color: #e2e8f0; border: none; border-radius: 0.5rem; padding: 0 0.85rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+    .qr-copy-btn:hover { background: #3f4d63; }
   </style>
 </head>
 <body>
@@ -102,6 +135,8 @@
     <input id="apiUrl" value="http://localhost:8000" />
     <label>Session ID</label>
     <input id="sessionId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+    <label>Node Client URL <span style="text-transform:none;color:#64748b;">(for QR join links)</span></label>
+    <input id="nodeClientUrl" value="http://localhost:3001/index.html" />
     <button class="submit-btn" id="connectBtn">Connect</button>
   </div>
 </div>
@@ -109,9 +144,12 @@
 <!-- Main UI -->
 <header>
   <h1>Phontology Dashboard</h1>
-  <div class="status-pill">
-    <div class="dot" id="headerDot"></div>
-    <span id="headerStatus">Disconnected</span>
+  <div class="header-actions">
+    <button class="add-node-btn" id="addNodeBtn" style="display:none;">+ Add Node</button>
+    <div class="status-pill">
+      <div class="dot" id="headerDot"></div>
+      <span id="headerStatus">Disconnected</span>
+    </div>
   </div>
 </header>
 
@@ -128,6 +166,7 @@
         <h2 id="panelNodeName">Node</h2>
         <div class="updated" id="panelUpdated"></div>
         <button class="remove-node-btn" id="removeNodeBtn" type="button">Remove node</button>
+        <button class="qr-node-btn" id="showQrBtn" type="button">Show QR</button>
       </div>
       <button class="close-btn" id="closePanel">✕</button>
     </div>
@@ -156,10 +195,52 @@
   </div>
 </div>
 
+<!-- Add Node modal -->
+<div class="modal-overlay" id="addNodeModal">
+  <div class="modal-card">
+    <h2>Add Node</h2>
+    <label>Node Name</label>
+    <input id="newNodeName" placeholder="e.g. Table B" />
+    <div class="row">
+      <div>
+        <label>X (0–1)</label>
+        <input id="newNodeX" type="number" min="0" max="1" step="0.05" value="0.5" />
+      </div>
+      <div>
+        <label>Y (0–1)</label>
+        <input id="newNodeY" type="number" min="0" max="1" step="0.05" value="0.5" />
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-secondary" id="addNodeCancel" type="button">Cancel</button>
+      <button class="btn-primary" id="addNodeSubmit" type="button">Create &amp; Show QR</button>
+    </div>
+  </div>
+</div>
+
+<!-- QR join modal -->
+<div class="modal-overlay" id="qrModal">
+  <div class="modal-card">
+    <h2 id="qrTitle">Join QR</h2>
+    <div class="qr-canvas-wrap"><canvas id="qrCanvas"></canvas></div>
+    <p class="qr-hint">Scan with the node device to join as <strong id="qrNodeName">node</strong>. On the device, tap <strong>Join</strong> and allow the microphone.</p>
+    <div class="qr-link-row">
+      <input id="qrLink" readonly />
+      <button class="qr-copy-btn" id="qrCopyBtn" type="button">Copy</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn-secondary" id="qrClose" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
 <script type="module">
   import { Room, RoomEvent } from 'https://cdn.jsdelivr.net/npm/livekit-client@2/+esm';
+  import QRCode from 'https://esm.sh/qrcode@1';
 
   const $ = id => document.getElementById(id);
+  // Constrain a floor-plan coordinate to [0,1]; falls back to 0.5 for blank/NaN input.
+  const clamp01 = v => { const n = parseFloat(v); return Number.isNaN(n) ? 0.5 : Math.max(0, Math.min(1, n)); };
 
   // State
   let nodeConfigs = {};  // node_id → {name, location_x, location_y}
@@ -169,6 +250,8 @@
   let selectedNodeId = null;
   let apiBaseUrl = '';
   let currentSessionId = '';
+  let nodeClientBaseUrl = '';
+  let nodeTokens = {}; // node_id → { token, livekit_url, name } for nodes created here (powers QR)
   let room = null;
 
   // ---- Setup ----
@@ -178,6 +261,7 @@
     if (!sessionId) return;
     apiBaseUrl = apiUrl;
     currentSessionId = sessionId;
+    nodeClientBaseUrl = $('nodeClientUrl').value.trim();
 
     $('connectBtn').disabled = true;
     try {
@@ -197,6 +281,7 @@
 
       await connectLiveKit(livekit_url, token, room_name);
       $('setupOverlay').style.display = 'none';
+      $('addNodeBtn').style.display = '';
     } catch (e) {
       alert('Error: ' + e.message);
       $('connectBtn').disabled = false;
@@ -278,15 +363,16 @@
       const marker = document.createElement('div');
       marker.className = 'node-marker';
       marker.id = `marker-${nodeId}`;
-      marker.style.left = `${cfg.location.x * 100}%`;
-      marker.style.top = `${cfg.location.y * 100}%`;
+      // Clamp to the [0,1] floor-plan range so an out-of-range coord still renders on-screen.
+      marker.style.left = `${clamp01(cfg.location.x) * 100}%`;
+      marker.style.top = `${clamp01(cfg.location.y) * 100}%`;
 
       const shortName = cfg.name.length > 10 ? cfg.name.slice(0, 9) + '…' : cfg.name;
       marker.innerHTML = `
         <div class="speech-bubble offline" id="bubble-${nodeId}">Offline</div>
         <div class="node-circle" id="circle-${nodeId}">${shortName}</div>
       `;
-      marker.addEventListener('click', () => openDetailPanel(nodeId));
+      marker.addEventListener('pointerdown', e => startNodeDrag(e, nodeId, marker));
       fp.appendChild(marker);
       updateNodeDisplay(nodeId);
     }
@@ -309,6 +395,55 @@
     }
   }
 
+  // ---- Node dragging ----
+  // Drag a marker to reposition it on the floor plan. A press that doesn't move
+  // is treated as a click (opens the detail panel); a move repositions and persists.
+  let drag = null;
+
+  function startNodeDrag(e, nodeId, marker) {
+    e.preventDefault();
+    marker.setPointerCapture?.(e.pointerId);
+    drag = { nodeId, marker, moved: false, startX: e.clientX, startY: e.clientY, fx: null, fy: null };
+  }
+
+  function onNodePointerMove(e) {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
+    if (!drag.moved) { drag.moved = true; drag.marker.classList.add('dragging'); }
+    const fp = $('floorplan').getBoundingClientRect();
+    drag.fx = clamp01((e.clientX - fp.left) / fp.width);
+    drag.fy = clamp01((e.clientY - fp.top) / fp.height);
+    drag.marker.style.left = `${drag.fx * 100}%`;
+    drag.marker.style.top = `${drag.fy * 100}%`;
+  }
+
+  function onNodePointerUp() {
+    if (!drag) return;
+    const { nodeId, marker, moved, fx, fy } = drag;
+    drag = null;
+    marker.classList.remove('dragging');
+    if (!moved) { openDetailPanel(nodeId); return; }  // treat a non-move as a click
+    if (nodeConfigs[nodeId] && fx !== null) {
+      nodeConfigs[nodeId].location = { x: fx, y: fy };
+      persistNodeLocation(nodeId, fx, fy);
+    }
+  }
+
+  document.addEventListener('pointermove', onNodePointerMove);
+  document.addEventListener('pointerup', onNodePointerUp);
+
+  // Persist a dragged position. Best-effort: positions still update locally if the
+  // PATCH endpoint isn't available yet (added in the same change; needs an API restart).
+  async function persistNodeLocation(nodeId, x, y) {
+    try {
+      await fetch(`${apiBaseUrl}/sessions/${currentSessionId}/nodes/${nodeId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ location_x: x, location_y: y }),
+      });
+    } catch (_) { /* keep the local position even if persistence fails */ }
+  }
+
   // ---- Detail panel ----
   function openDetailPanel(nodeId) {
     selectedNodeId = nodeId;
@@ -322,6 +457,8 @@
     const online = onlineNodes.has(nodeId);
 
     $('panelNodeName').textContent = cfg ? cfg.name : nodeId;
+    // QR is only available for nodes created from this dashboard (we hold their token).
+    $('showQrBtn').style.display = nodeTokens[nodeId] ? '' : 'none';
 
     const startStr = summary && summary.started_at ? 'Started ' + new Date(summary.started_at * 1000).toLocaleTimeString() : '';
     let statusText = online
@@ -448,6 +585,81 @@
   $('closePanel').addEventListener('click', () => {
     $('detailPanel').classList.remove('open');
     selectedNodeId = null;
+  });
+
+  // ---- Add Node + QR join ----
+
+  // Build the node-client deep link. Credentials ride in the hash fragment so
+  // they are never sent to a server; only the base URL is environment-specific.
+  function buildJoinUrl({ livekit_url, token, name }) {
+    const params = new URLSearchParams({ url: livekit_url, token, name });
+    return `${nodeClientBaseUrl}#${params.toString()}`;
+  }
+
+  function openModal(id) { $(id).classList.add('open'); }
+  function closeModal(id) { $(id).classList.remove('open'); }
+
+  async function showQr(nodeId) {
+    const creds = nodeTokens[nodeId];
+    if (!creds) {
+      alert('QR is only available for nodes created from this dashboard.');
+      return;
+    }
+    const joinUrl = buildJoinUrl(creds);
+    $('qrTitle').textContent = `Join QR — ${creds.name}`;
+    $('qrNodeName').textContent = creds.name;
+    $('qrLink').value = joinUrl;
+    await QRCode.toCanvas($('qrCanvas'), joinUrl, { width: 240, margin: 1 });
+    openModal('qrModal');
+  }
+
+  async function submitAddNode() {
+    const name = $('newNodeName').value.trim();
+    if (!name) { alert('Node name is required.'); return; }
+    const x = clamp01($('newNodeX').value);
+    const y = clamp01($('newNodeY').value);
+
+    $('addNodeSubmit').disabled = true;
+    try {
+      const res = await fetch(`${apiBaseUrl}/sessions/${currentSessionId}/nodes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, location_x: x, location_y: y }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `Register failed (${res.status})`);
+      }
+      const { node_id, token, livekit_url } = await res.json();
+
+      // Reflect the new node on the floor plan and cache its creds for the QR.
+      nodeConfigs[node_id] = { name, location: { x, y } };
+      nodeTokens[node_id] = { token, livekit_url, name };
+      renderNodes();
+
+      closeModal('addNodeModal');
+      $('newNodeName').value = '';
+      await showQr(node_id);
+    } catch (e) {
+      alert('Error: ' + e.message);
+    } finally {
+      $('addNodeSubmit').disabled = false;
+    }
+  }
+
+  $('addNodeBtn').addEventListener('click', () => openModal('addNodeModal'));
+  $('addNodeCancel').addEventListener('click', () => closeModal('addNodeModal'));
+  $('addNodeSubmit').addEventListener('click', submitAddNode);
+  $('showQrBtn').addEventListener('click', () => selectedNodeId && showQr(selectedNodeId));
+  $('qrClose').addEventListener('click', () => closeModal('qrModal'));
+  $('qrCopyBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('qrLink').value);
+      $('qrCopyBtn').textContent = 'Copied';
+      setTimeout(() => ($('qrCopyBtn').textContent = 'Copy'), 1500);
+    } catch (_) {
+      $('qrLink').select();
+    }
   });
 </script>
 </body>

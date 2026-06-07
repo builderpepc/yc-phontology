@@ -221,3 +221,6 @@ fixtures/*.wav
 .playwright-mcp/
 dashboard-*.png
 /*.png
+
+# Local ngrok tunnel config (no secrets; environment-specific ports)
+ngrok.yml

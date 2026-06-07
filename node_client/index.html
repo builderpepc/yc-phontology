@@ -125,6 +125,29 @@
     if (room) await room.disconnect();
     room = null;
   });
+
+  // Deep-link join: a QR/link of the form
+  //   <node-client-url>#url=<livekit-url>&token=<jwt>&name=<node-name>
+  // prefills the form so a node device can join with a single tap (the tap is
+  // required to satisfy the browser's user-gesture requirement for mic access).
+  // The hash is never sent to a server, so the token stays out of request logs.
+  (function applyDeepLink() {
+    if (!location.hash || location.hash.length < 2) return;
+    const params = new URLSearchParams(location.hash.slice(1));
+    const url = params.get('url');
+    const token = params.get('token');
+    const name = params.get('name');
+    if (url) $('livekitUrl').value = url;
+    if (token) $('token').value = token;
+    if (url && token) {
+      if (name) {
+        $('connectBtn').textContent = `Join as ${name}`;
+        document.querySelector('.subtitle').textContent =
+          `Ready to join as "${name}" — tap to start streaming`;
+      }
+      log('Credentials loaded from link — tap to join.', 'ok');
+    }
+  })();
 </script>
 </body>
 </html>
