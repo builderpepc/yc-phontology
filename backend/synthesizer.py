@@ -11,6 +11,10 @@ from .models import NodeSummary, ParticipantBreakdown, TranscriptLine
 # Current small model recommended for structured outputs (see PROJECT.md / OpenAI docs).
 DEFAULT_MODEL = "gpt-5.4-mini"
 
+# Hard cap on topics per node. The prompt asks the model to consolidate, but we also
+# enforce a ceiling so the dashboard topic list can never balloon (see _consolidate_topics).
+MAX_TOPICS = 6
+
 _client: AsyncOpenAI | None = None
 
 
@@ -29,6 +33,9 @@ _SYSTEM_PROMPT = (
     "Examples: 'This table is talking about startup ideas'; "
     "'Discussing a speaker's experience at a previous event'; "
     "'Comparing demo feedback and next steps'. "
+    "topics: a SHORT list of 3-6 high-level themes the conversation is about, each a brief "
+    "noun phrase (about 2-4 words). Merge overlapping or near-duplicate topics into one and "
+    "avoid granular play-by-play actions or individual utterances. "
     "Base your analysis only on the provided transcript text."
 )
 
@@ -41,8 +48,11 @@ _UPDATE_SYSTEM_PROMPT = (
     "Examples: 'This table is talking about startup ideas'; "
     "'Discussing a speaker's experience at a previous event'; "
     "'Comparing demo feedback and next steps'.\n"
-    "- topics: keep still-relevant prior topics, add new ones, drop only clearly abandoned "
-    "ones; keep to roughly the 8 most salient.\n"
+    "- topics: a SHORT list of 3-6 HIGH-LEVEL themes capturing what the conversation is "
+    "about as a whole, each a brief noun phrase (about 2-4 words). MERGE overlapping or "
+    "near-duplicate topics into one, and prefer broad themes over granular play-by-play "
+    "actions or individual utterances. Revise the prior list by consolidating it rather than "
+    "appending; never let it grow into a long list.\n"
     "- participants: update existing speaker descriptions as you learn more; do not invent "
     "speakers who do not appear in the transcript.\n"
     "Base everything only on the provided previous summary and new transcript lines."
@@ -55,6 +65,26 @@ class _SummarySchema(BaseModel):
     one_line_summary: str
     topics: list[str]
     participants: list[ParticipantBreakdown]
+
+
+def _consolidate_topics(topics: list[str]) -> list[str]:
+    """Trim, drop blanks, case-insensitively de-duplicate, and cap to MAX_TOPICS.
+
+    A safety net on top of the prompt's consolidation instruction so the dashboard's
+    topic list stays readable even if the model over-produces.
+    """
+    seen: set[str] = set()
+    out: list[str] = []
+    for topic in topics:
+        cleaned = topic.strip()
+        key = cleaned.lower()
+        if not cleaned or key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+        if len(out) >= MAX_TOPICS:
+            break
+    return out
 
 
 def _empty_summary(node_id: str) -> NodeSummary:
@@ -133,7 +163,7 @@ async def update_summary(
     return NodeSummary(
         node_id=node_id,
         one_line_summary=parsed.one_line_summary,
-        topics=parsed.topics,
+        topics=_consolidate_topics(parsed.topics),
         participants=parsed.participants,
         started_at=started_at,
         updated_at=time.time(),
@@ -161,7 +191,7 @@ async def summarize_node(node_id: str, transcript_context: str) -> NodeSummary:
     return NodeSummary(
         node_id=node_id,
         one_line_summary=parsed.one_line_summary,
-        topics=parsed.topics,
+        topics=_consolidate_topics(parsed.topics),
         participants=parsed.participants,
         updated_at=time.time(),
     )
