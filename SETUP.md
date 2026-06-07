@@ -117,6 +117,7 @@ curl http://localhost:8000/sessions/<session_id>/frontend-token | jq
 - **Deregistration**: You can completely remove a node from a session by clicking it in the Dashboard and selecting **"Remove node"**. This calls the `DELETE /sessions/{id}/nodes/{node_id}` endpoint, which clears the config and forcefully disconnects the participant if still online.
 - **Add node + QR join**: The dashboard's **"+ Add Node"** button registers a node and shows a **QR code**. The QR encodes a deep link (`<node-client-url>#url=<livekit>&token=<jwt>&name=<name>`); scanning it on a device opens the node client pre-filled — tap **Join** to start streaming. Set the **Node Client URL** field on the dashboard's connect screen to wherever the node client is reachable by the device (e.g. the ngrok URL below). Credentials ride in the URL hash, so they never hit a server log.
 - **Drag to reposition**: Drag a node's circle on the floor plan to move it; a plain click still opens the detail panel. Positions persist via `PATCH /sessions/{id}/nodes/{node_id}`.
+- **Word Cloud view**: The header's **Floor Plan / Word Cloud** toggle switches to a live word cloud built from the last ~90s of transcript across all online nodes (sliding window, refreshes on new speech and on a timer). Click a word to see which active nodes are discussing it; click a node there to jump to its detail panel. Aggregation logic lives in `frontend/wordcloud.js` (unit-tested); rendering uses `wordcloud2.js` via CDN.
 
 ## 10. Multi-device demos over HTTPS (ngrok)
 
@@ -158,7 +159,8 @@ Within ~10s the observer prints evolving one-line summaries, topics, and per-spe
 ## 12. Running Tests
 
 ```bash
-uv run pytest
+uv run pytest                       # Python: backend, API, agent, synthesizer
+node --test tests/*.mjs             # JS: word-cloud aggregation helpers (Node 18+, no deps)
 ```
 
 ## 13. Linting

@@ -123,6 +123,24 @@
     .qr-link-row input { margin-bottom: 0; font-size: 0.72rem; font-family: monospace; }
     .qr-copy-btn { flex-shrink: 0; background: #334155; color: #e2e8f0; border: none; border-radius: 0.5rem; padding: 0 0.85rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
     .qr-copy-btn:hover { background: #3f4d63; }
+
+    /* ---- View toggle (Floor Plan / Word Cloud) ---- */
+    .view-toggle { display: none; background: #0f172a; border-radius: 0.5rem; padding: 0.2rem; gap: 0.2rem; }
+    .view-toggle.visible { display: inline-flex; }
+    .view-btn { background: transparent; color: #94a3b8; border: none; border-radius: 0.4rem; padding: 0.4rem 0.75rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+    .view-btn.active { background: #6366f1; color: white; }
+
+    /* ---- Word cloud view ---- */
+    #wordCloudView { flex: 1; display: none; overflow: hidden; }
+    .cloud-wrap { flex: 1; position: relative; background: #1e293b; }
+    #wordCanvas { width: 100%; height: 100%; display: block; }
+    .cloud-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #475569; font-size: 0.9rem; }
+    .word-detail { width: 320px; background: #1e293b; border-left: 1px solid #334155; overflow-y: auto; flex-shrink: 0; display: none; flex-direction: column; }
+    .word-detail.open { display: flex; }
+    .cloud-node-row { padding: 0.5rem 0; border-bottom: 1px solid #0f172a; cursor: pointer; }
+    .cloud-node-row:hover .cloud-node-name { color: #a5b4fc; }
+    .cloud-node-name { font-weight: 600; font-size: 0.85rem; color: #e2e8f0; }
+    .cloud-node-summary { font-size: 0.78rem; color: #94a3b8; margin-top: 0.15rem; }
   </style>
 </head>
 <body>
@@ -145,6 +163,10 @@
 <header>
   <h1>Phontology Dashboard</h1>
   <div class="header-actions">
+    <div class="view-toggle" id="viewToggle">
+      <button class="view-btn active" id="viewFloorBtn" type="button">Floor Plan</button>
+      <button class="view-btn" id="viewCloudBtn" type="button">Word Cloud</button>
+    </div>
     <button class="add-node-btn" id="addNodeBtn" style="display:none;">+ Add Node</button>
     <div class="status-pill">
       <div class="dot" id="headerDot"></div>
@@ -154,7 +176,7 @@
 </header>
 
 <div class="main">
-  <div class="floorplan-wrap">
+  <div class="floorplan-wrap" id="floorplanWrap">
     <div id="floorplan">
       <div class="floorplan-grid"></div>
     </div>
@@ -190,6 +212,29 @@
       <div class="section">
         <h3>Relevant Moments</h3>
         <div class="moments" id="panelMoments"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Word cloud view (recent transcript across active nodes) -->
+  <div id="wordCloudView">
+    <div class="cloud-wrap">
+      <canvas id="wordCanvas"></canvas>
+      <div class="cloud-empty" id="cloudEmpty">No speech in the last 90 seconds.</div>
+    </div>
+    <div class="word-detail" id="wordDetail">
+      <div class="panel-header">
+        <div>
+          <h2 id="wordDetailWord">word</h2>
+          <div class="updated" id="wordDetailCount"></div>
+        </div>
+        <button class="close-btn" id="wordDetailClose">✕</button>
+      </div>
+      <div class="panel-body">
+        <div class="section">
+          <h3>Active nodes discussing this</h3>
+          <div id="wordDetailNodes"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -234,9 +279,12 @@
   </div>
 </div>
 
+<!-- wordcloud2.js (UMD, sets global WordCloud). Classic script runs before the deferred module. -->
+<script src="https://cdn.jsdelivr.net/npm/wordcloud@1.2.3"></script>
 <script type="module">
   import { Room, RoomEvent } from 'https://cdn.jsdelivr.net/npm/livekit-client@2/+esm';
   import QRCode from 'https://esm.sh/qrcode@1';
+  import { aggregateRecentWords } from './wordcloud.js';
 
   const $ = id => document.getElementById(id);
   // Constrain a floor-plan coordinate to [0,1]; falls back to 0.5 for blank/NaN input.
@@ -253,6 +301,13 @@
   let nodeClientBaseUrl = '';
   let nodeTokens = {}; // node_id → { token, livekit_url, name } for nodes created here (powers QR)
   let room = null;
+
+  // Word cloud view state
+  const WORD_CLOUD_WINDOW_MS = 90_000;  // "recent" = last 90s of transcript
+  let currentView = 'floorplan';        // 'floorplan' | 'wordcloud'
+  let wordNodes = new Map();            // word → Set(nodeId), from the last cloud render
+  let cloudTimer = null;                // slides the window during silence
+  let cloudDebounce = null;             // coalesces summary-driven refreshes
 
   // ---- Setup ----
   $('connectBtn').addEventListener('click', async () => {
@@ -282,6 +337,7 @@
       await connectLiveKit(livekit_url, token, room_name);
       $('setupOverlay').style.display = 'none';
       $('addNodeBtn').style.display = '';
+      $('viewToggle').classList.add('visible');
     } catch (e) {
       alert('Error: ' + e.message);
       $('connectBtn').disabled = false;
@@ -347,6 +403,7 @@
 
         updateNodeDisplay(summary.node_id);
         if (selectedNodeId === summary.node_id) renderDetailPanel(summary.node_id);
+        if (currentView === 'wordcloud') scheduleCloudRefresh();
       } catch (_) {}
     });
 
@@ -661,6 +718,106 @@
       $('qrLink').select();
     }
   });
+
+  // ---- Word cloud view ----
+
+  // Switch between the floor-plan and word-cloud views.
+  function showView(view) {
+    currentView = view;
+    const cloud = view === 'wordcloud';
+    $('floorplanWrap').style.display = cloud ? 'none' : '';
+    $('detailPanel').style.display = cloud ? 'none' : '';  // '' restores CSS (.open) behavior
+    $('wordCloudView').style.display = cloud ? 'flex' : 'none';
+    $('viewFloorBtn').classList.toggle('active', !cloud);
+    $('viewCloudBtn').classList.toggle('active', cloud);
+    if (cloud) {
+      renderWordCloud();
+      if (!cloudTimer) cloudTimer = setInterval(renderWordCloud, 5000);  // slide window during silence
+    } else if (cloudTimer) {
+      clearInterval(cloudTimer);
+      cloudTimer = null;
+    }
+  }
+
+  function scheduleCloudRefresh() {
+    clearTimeout(cloudDebounce);
+    cloudDebounce = setTimeout(renderWordCloud, 1500);
+  }
+
+  // Recompute the cloud from the recent transcript of active nodes and (re)draw it.
+  function renderWordCloud() {
+    const canvas = $('wordCanvas');
+    const wrap = canvas.parentElement;
+    canvas.width = wrap.clientWidth;
+    canvas.height = wrap.clientHeight;
+
+    const { list, wordNodes: computed } = aggregateRecentWords({
+      nodeTranscripts,
+      onlineNodes,
+      now: Date.now() / 1000,
+      windowMs: WORD_CLOUD_WINDOW_MS,
+      maxWords: 80,
+    });
+    wordNodes = computed;
+
+    $('cloudEmpty').style.display = list.length ? 'none' : 'flex';
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!list.length || typeof WordCloud !== 'function') return;
+
+    const maxCount = list[0][1];
+    const maxFont = Math.min(72, canvas.width / 10);
+    WordCloud(canvas, {
+      list,
+      backgroundColor: '#1e293b',
+      color: 'random-light',
+      gridSize: Math.max(8, Math.round(canvas.width / 120)),
+      rotateRatio: 0.25,
+      rotationSteps: 2,
+      shrinkToFit: true,
+      // Scale a word's font size by its share of the top count, with a readable floor.
+      weightFactor: count => 14 + (count / maxCount) * maxFont,
+      click: onWordClick,
+    });
+  }
+
+  // Clicking a word reveals which active nodes are discussing it.
+  function onWordClick(item) {
+    if (!item) return;
+    const word = item[0];
+    const nodes = wordNodes.get(word);
+    if (!nodes || !nodes.size) return;
+
+    $('wordDetailWord').textContent = word;
+    const ids = [...nodes];
+    $('wordDetailCount').textContent =
+      `${item[1]} mention${item[1] === 1 ? '' : 's'} · ${ids.length} node${ids.length === 1 ? '' : 's'}`;
+
+    const el = $('wordDetailNodes');
+    el.innerHTML = '';
+    ids.forEach(id => {
+      const cfg = nodeConfigs[id];
+      const summary = nodeSummaries[id];
+      const row = document.createElement('div');
+      row.className = 'cloud-node-row';
+      const name = document.createElement('div');
+      name.className = 'cloud-node-name';
+      name.textContent = cfg ? cfg.name : id;
+      const sub = document.createElement('div');
+      sub.className = 'cloud-node-summary';
+      sub.textContent = summary ? summary.one_line_summary : 'Listening…';
+      row.append(name, sub);
+      row.addEventListener('click', () => { showView('floorplan'); openDetailPanel(id); });
+      el.appendChild(row);
+    });
+    $('wordDetail').classList.add('open');
+  }
+
+  $('viewFloorBtn').addEventListener('click', () => showView('floorplan'));
+  $('viewCloudBtn').addEventListener('click', () => showView('wordcloud'));
+  $('wordDetailClose').addEventListener('click', () => $('wordDetail').classList.remove('open'));
+  // Keep the canvas filling its container when the window resizes.
+  window.addEventListener('resize', () => { if (currentView === 'wordcloud') renderWordCloud(); });
 </script>
 </body>
 </html>

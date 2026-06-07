@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "private": true,
+  "description": "Marks frontend JS as ES modules so Node (node --test) and browsers both treat wordcloud.js as ESM. No build step or dependencies — browser libs load via CDN."
+}
