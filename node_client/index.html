@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phontology Node Client</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+    .card { background: #1e293b; border-radius: 1rem; padding: 2rem; width: 100%; max-width: 480px; box-shadow: 0 25px 50px rgba(0,0,0,0.5); }
+    h1 { font-size: 1.5rem; font-weight: 700; margin-bottom: 0.25rem; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-bottom: 1.5rem; }
+    label { display: block; font-size: 0.8rem; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.375rem; }
+    input, textarea { width: 100%; background: #0f172a; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.625rem 0.75rem; color: #e2e8f0; font-size: 0.9rem; margin-bottom: 1rem; font-family: inherit; }
+    textarea { resize: vertical; min-height: 80px; }
+    input:focus, textarea:focus { outline: none; border-color: #6366f1; }
+    button { width: 100%; padding: 0.75rem; border-radius: 0.5rem; border: none; font-size: 1rem; font-weight: 600; cursor: pointer; transition: opacity 0.15s; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #connectBtn { background: #6366f1; color: white; }
+    #disconnectBtn { background: #ef4444; color: white; display: none; }
+    .status { display: flex; align-items: center; gap: 0.5rem; margin-top: 1rem; padding: 0.75rem; background: #0f172a; border-radius: 0.5rem; font-size: 0.875rem; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #475569; flex-shrink: 0; }
+    .dot.connected { background: #22c55e; animation: pulse 1.5s ease-in-out infinite; }
+    .dot.error { background: #ef4444; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .log { margin-top: 1rem; background: #0f172a; border-radius: 0.5rem; padding: 0.75rem; font-family: monospace; font-size: 0.75rem; max-height: 160px; overflow-y: auto; color: #64748b; }
+    .log div { padding: 0.1rem 0; }
+    .log .info { color: #94a3b8; }
+    .log .ok { color: #22c55e; }
+    .log .err { color: #ef4444; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>Phontology Node</h1>
+  <p class="subtitle">Microphone capture node for venue audio streaming</p>
+
+  <div id="setup">
+    <label>LiveKit URL</label>
+    <input id="livekitUrl" type="text" placeholder="wss://your-project.livekit.cloud" />
+
+    <label>Node Token</label>
+    <textarea id="token" placeholder="Paste the token from POST /sessions/{id}/nodes"></textarea>
+
+    <button id="connectBtn">Connect &amp; Start Streaming</button>
+  </div>
+
+  <div class="status">
+    <div class="dot" id="dot"></div>
+    <span id="statusText">Disconnected</span>
+  </div>
+  <div class="log" id="log"></div>
+
+  <button id="disconnectBtn" style="margin-top:1rem">Disconnect</button>
+</div>
+
+<script type="module">
+  import { Room, RoomEvent, createLocalAudioTrack } from 'https://cdn.jsdelivr.net/npm/livekit-client@2/+esm';
+
+  const $ = id => document.getElementById(id);
+  let room = null;
+
+  function log(msg, cls = 'info') {
+    const el = document.createElement('div');
+    el.className = cls;
+    el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    $('log').prepend(el);
+  }
+
+  function setStatus(text, cls = '') {
+    $('statusText').textContent = text;
+    $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+  }
+
+  $('connectBtn').addEventListener('click', async () => {
+    const url = $('livekitUrl').value.trim();
+    const token = $('token').value.trim();
+    if (!url || !token) { log('LiveKit URL and token are required.', 'err'); return; }
+
+    $('connectBtn').disabled = true;
+    setStatus('Connecting…');
+    log('Connecting to LiveKit…');
+
+    try {
+      room = new Room();
+
+      room.on(RoomEvent.Connected, async () => {
+        setStatus('Connected — streaming audio', 'connected');
+        log('Connected to room: ' + room.name, 'ok');
+        $('disconnectBtn').style.display = 'block';
+        $('setup').style.display = 'none';
+
+        try {
+          const track = await createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true });
+          await room.localParticipant.publishTrack(track);
+          log('Microphone published.', 'ok');
+        } catch (e) {
+          log('Mic error: ' + e.message, 'err');
+        }
+      });
+
+      room.on(RoomEvent.Disconnected, () => {
+        setStatus('Disconnected');
+        log('Disconnected from room.');
+        $('connectBtn').disabled = false;
+        $('disconnectBtn').style.display = 'none';
+        $('setup').style.display = 'block';
+      });
+
+      room.on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        if (participant === room.localParticipant) {
+          log('Connection quality: ' + quality);
+        }
+      });
+
+      await room.connect(url, token);
+    } catch (e) {
+      setStatus('Error', 'error');
+      log('Connection failed: ' + e.message, 'err');
+      $('connectBtn').disabled = false;
+    }
+  });
+
+  $('disconnectBtn').addEventListener('click', async () => {
+    if (room) await room.disconnect();
+    room = null;
+  });
+</script>
+</body>
+</html>

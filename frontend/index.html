@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phontology Dashboard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; height: 100vh; display: flex; flex-direction: column; }
+
+    /* ---- Header ---- */
+    header { display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1.5rem; background: #1e293b; border-bottom: 1px solid #334155; flex-shrink: 0; }
+    header h1 { font-size: 1.25rem; font-weight: 700; }
+    .status-pill { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; background: #0f172a; padding: 0.35rem 0.75rem; border-radius: 999px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; }
+    .dot.live { background: #22c55e; animation: pulse 1.5s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
+
+    /* ---- Main layout ---- */
+    .main { display: flex; flex: 1; overflow: hidden; }
+
+    /* ---- Floor plan ---- */
+    .floorplan-wrap { flex: 1; position: relative; overflow: hidden; background: #1e293b; }
+    #floorplan { width: 100%; height: 100%; position: relative; }
+    .floorplan-grid {
+      position: absolute; inset: 0;
+      background-image: radial-gradient(circle, #334155 1px, transparent 1px);
+      background-size: 40px 40px;
+      opacity: 0.4;
+    }
+    .node-marker { position: absolute; transform: translate(-50%, -50%); cursor: pointer; transition: transform 0.15s; }
+    .node-marker:hover { transform: translate(-50%, -50%) scale(1.1); }
+    .node-circle {
+      width: 44px; height: 44px; border-radius: 50%; background: #6366f1;
+      border: 3px solid #818cf8; display: flex; align-items: center; justify-content: center;
+      font-size: 0.65rem; font-weight: 700; text-align: center; line-height: 1.2; color: white;
+      box-shadow: 0 0 0 0 rgba(99,102,241,0.4);
+    }
+    .node-circle.active { animation: ring 1.5s ease-out infinite; }
+    @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(99,102,241,0.5); } 70% { box-shadow: 0 0 0 16px rgba(99,102,241,0); } 100% { box-shadow: 0 0 0 0 rgba(99,102,241,0); } }
+    .speech-bubble {
+      position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+      background: #1e293b; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.4rem 0.6rem;
+      font-size: 0.7rem; white-space: nowrap; max-width: 220px; white-space: normal;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4); line-height: 1.4; color: #cbd5e1;
+    }
+    .speech-bubble::after {
+      content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+      border: 6px solid transparent; border-top-color: #334155;
+    }
+
+    /* ---- Detail panel ---- */
+    .detail-panel { width: 320px; background: #1e293b; border-left: 1px solid #334155; overflow-y: auto; flex-shrink: 0; display: none; flex-direction: column; }
+    .detail-panel.open { display: flex; }
+    .panel-header { padding: 1rem; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: start; }
+    .panel-header h2 { font-size: 1rem; font-weight: 700; }
+    .close-btn { background: none; border: none; color: #94a3b8; cursor: pointer; font-size: 1.25rem; line-height: 1; padding: 0; }
+    .panel-body { padding: 1rem; flex: 1; }
+    .section { margin-bottom: 1.25rem; }
+    .section h3 { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 0.5rem; }
+    .one-liner { font-size: 0.9rem; color: #e2e8f0; line-height: 1.5; }
+    .topic-chip { display: inline-block; background: #312e81; color: #a5b4fc; border-radius: 999px; padding: 0.2rem 0.6rem; font-size: 0.7rem; margin: 0.2rem 0.2rem 0 0; }
+    .participant-row { padding: 0.4rem 0; border-bottom: 1px solid #1e293b; }
+    .participant-label { font-weight: 600; font-size: 0.8rem; color: #94a3b8; }
+    .participant-desc { font-size: 0.8rem; color: #e2e8f0; margin-top: 0.15rem; }
+    .updated { font-size: 0.7rem; color: #475569; margin-top: 0.25rem; }
+
+    /* ---- Setup overlay ---- */
+    #setupOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 1rem; }
+    .setup-card { background: #1e293b; border-radius: 1rem; padding: 2rem; width: 100%; max-width: 440px; }
+    .setup-card h2 { font-size: 1.25rem; font-weight: 700; margin-bottom: 1.25rem; }
+    label { display: block; font-size: 0.78rem; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.375rem; }
+    input { width: 100%; background: #0f172a; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.625rem 0.75rem; color: #e2e8f0; font-size: 0.9rem; margin-bottom: 1rem; font-family: inherit; }
+    input:focus { outline: none; border-color: #6366f1; }
+    .submit-btn { width: 100%; padding: 0.75rem; background: #6366f1; color: white; border: none; border-radius: 0.5rem; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+<!-- Setup overlay -->
+<div id="setupOverlay">
+  <div class="setup-card">
+    <h2>Connect to Session</h2>
+    <label>API Base URL</label>
+    <input id="apiUrl" value="http://localhost:8000" />
+    <label>Session ID</label>
+    <input id="sessionId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+    <button class="submit-btn" id="connectBtn">Connect</button>
+  </div>
+</div>
+
+<!-- Main UI -->
+<header>
+  <h1>Phontology Dashboard</h1>
+  <div class="status-pill">
+    <div class="dot" id="headerDot"></div>
+    <span id="headerStatus">Disconnected</span>
+  </div>
+</header>
+
+<div class="main">
+  <div class="floorplan-wrap">
+    <div id="floorplan">
+      <div class="floorplan-grid"></div>
+    </div>
+  </div>
+
+  <div class="detail-panel" id="detailPanel">
+    <div class="panel-header">
+      <div>
+        <h2 id="panelNodeName">Node</h2>
+        <div class="updated" id="panelUpdated"></div>
+      </div>
+      <button class="close-btn" id="closePanel">✕</button>
+    </div>
+    <div class="panel-body">
+      <div class="section">
+        <h3>Summary</h3>
+        <p class="one-liner" id="panelSummary">—</p>
+      </div>
+      <div class="section">
+        <h3>Topics</h3>
+        <div id="panelTopics"></div>
+      </div>
+      <div class="section">
+        <h3>Participants</h3>
+        <div id="panelParticipants"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+  import { Room, RoomEvent } from 'https://cdn.jsdelivr.net/npm/livekit-client@2/+esm';
+
+  const $ = id => document.getElementById(id);
+
+  // State
+  let nodeConfigs = {};  // node_id → {name, location_x, location_y}
+  let nodeSummaries = {}; // node_id → summary object
+  let selectedNodeId = null;
+
+  // ---- Setup ----
+  $('connectBtn').addEventListener('click', async () => {
+    const apiUrl = $('apiUrl').value.trim().replace(/\/$/, '');
+    const sessionId = $('sessionId').value.trim();
+    if (!sessionId) return;
+
+    $('connectBtn').disabled = true;
+    try {
+      // Fetch session config for node positions
+      const sessionRes = await fetch(`${apiUrl}/sessions/${sessionId}`);
+      if (!sessionRes.ok) throw new Error('Session not found');
+      const session = await sessionRes.json();
+      nodeConfigs = {};
+      for (const [id, cfg] of Object.entries(session.nodes || {})) {
+        nodeConfigs[id] = { name: cfg.name, location: cfg.location };
+      }
+      renderNodes();
+
+      // Get a frontend token and connect to LiveKit
+      const tokenRes = await fetch(`${apiUrl}/sessions/${sessionId}/frontend-token`);
+      const { token, livekit_url, room_name } = await tokenRes.json();
+
+      await connectLiveKit(livekit_url, token, room_name);
+      $('setupOverlay').style.display = 'none';
+    } catch (e) {
+      alert('Error: ' + e.message);
+      $('connectBtn').disabled = false;
+    }
+  });
+
+  // ---- LiveKit ----
+  async function connectLiveKit(url, token, roomName) {
+    const room = new Room();
+
+    room.on(RoomEvent.Connected, () => {
+      $('headerDot').className = 'dot live';
+      $('headerStatus').textContent = 'Live — ' + roomName;
+    });
+
+    room.on(RoomEvent.Disconnected, () => {
+      $('headerDot').className = 'dot';
+      $('headerStatus').textContent = 'Disconnected';
+    });
+
+    // Receive node summaries from agent
+    room.registerTextStreamHandler('phontology.summary', async (reader, _identity) => {
+      const json = await reader.readAll();
+      try {
+        const summary = JSON.parse(json);
+        nodeSummaries[summary.node_id] = summary;
+        updateNodeDisplay(summary.node_id);
+        if (selectedNodeId === summary.node_id) renderDetailPanel(summary.node_id);
+      } catch (_) {}
+    });
+
+    await room.connect(url, token);
+  }
+
+  // ---- Floor plan rendering ----
+  function renderNodes() {
+    const fp = $('floorplan');
+    // Remove existing markers
+    fp.querySelectorAll('.node-marker').forEach(el => el.remove());
+
+    for (const [nodeId, cfg] of Object.entries(nodeConfigs)) {
+      const marker = document.createElement('div');
+      marker.className = 'node-marker';
+      marker.id = `marker-${nodeId}`;
+      marker.style.left = `${cfg.location.x * 100}%`;
+      marker.style.top = `${cfg.location.y * 100}%`;
+
+      const shortName = cfg.name.length > 10 ? cfg.name.slice(0, 9) + '…' : cfg.name;
+      marker.innerHTML = `
+        <div class="speech-bubble" id="bubble-${nodeId}">Listening…</div>
+        <div class="node-circle" id="circle-${nodeId}">${shortName}</div>
+      `;
+      marker.addEventListener('click', () => openDetailPanel(nodeId));
+      fp.appendChild(marker);
+    }
+  }
+
+  function updateNodeDisplay(nodeId) {
+    const summary = nodeSummaries[nodeId];
+    if (!summary) return;
+
+    const bubble = $(`bubble-${nodeId}`);
+    const circle = $(`circle-${nodeId}`);
+    if (bubble) bubble.textContent = summary.one_line_summary;
+    if (circle) circle.classList.add('active');
+  }
+
+  // ---- Detail panel ----
+  function openDetailPanel(nodeId) {
+    selectedNodeId = nodeId;
+    $('detailPanel').classList.add('open');
+    renderDetailPanel(nodeId);
+  }
+
+  function renderDetailPanel(nodeId) {
+    const cfg = nodeConfigs[nodeId];
+    const summary = nodeSummaries[nodeId];
+
+    $('panelNodeName').textContent = cfg ? cfg.name : nodeId;
+    $('panelUpdated').textContent = summary
+      ? 'Updated ' + new Date(summary.updated_at * 1000).toLocaleTimeString()
+      : '';
+    $('panelSummary').textContent = summary ? summary.one_line_summary : 'Waiting for data…';
+
+    const topicsEl = $('panelTopics');
+    topicsEl.innerHTML = '';
+    if (summary && summary.topics.length) {
+      summary.topics.forEach(t => {
+        const chip = document.createElement('span');
+        chip.className = 'topic-chip';
+        chip.textContent = t;
+        topicsEl.appendChild(chip);
+      });
+    } else {
+      topicsEl.textContent = '—';
+    }
+
+    const participantsEl = $('panelParticipants');
+    participantsEl.innerHTML = '';
+    if (summary && summary.participants.length) {
+      summary.participants.forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'participant-row';
+        row.innerHTML = `<div class="participant-label">${p.label}</div><div class="participant-desc">${p.description}</div>`;
+        participantsEl.appendChild(row);
+      });
+    } else {
+      participantsEl.textContent = '—';
+    }
+  }
+
+  $('closePanel').addEventListener('click', () => {
+    $('detailPanel').classList.remove('open');
+    selectedNodeId = null;
+  });
+</script>
+</body>
+</html>
