@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from livekit import api
 from pydantic import BaseModel
 
@@ -31,6 +32,15 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Phontology API", version="0.1.0", lifespan=lifespan)
+
+# The dashboard and node client are served from a different origin/port than the
+# API, so allow cross-origin requests. Tighten allow_origins for production.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def _livekit_api() -> api.LiveKitAPI:

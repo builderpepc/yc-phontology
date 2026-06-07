@@ -140,6 +140,16 @@ async def phontology_session(ctx: JobContext) -> None:
         except Exception:
             logger.exception("Audio processing error for node %s", node_id)
 
+    # Track which nodes already have a summary loop running. A participant only
+    # counts as a node once it publishes audio or sends transcript chunks — this
+    # excludes view-only subscribers such as the dashboard.
+    summary_loops: dict[str, asyncio.Task] = {}
+
+    def _ensure_summary_loop(node_id: str) -> None:
+        if node_id not in summary_loops:
+            logger.info("Tracking node: %s", node_id)
+            summary_loops[node_id] = _spawn(_summary_loop(node_id))
+
     # Nodes doing on-device STT send TranscriptChunk JSON over this topic.
     _text_stream_tasks: set[asyncio.Task] = set()
 
@@ -149,6 +159,7 @@ async def phontology_session(ctx: JobContext) -> None:
                 async for chunk_json in reader:  # type: ignore[attr-defined]
                     chunk = TranscriptChunk.model_validate_json(chunk_json)
                     if chunk.is_final and chunk.text.strip():
+                        _ensure_summary_loop(participant_identity)
                         _spawn(_ingest_transcript(participant_identity, chunk.text.strip()))
             except Exception:
                 logger.exception("Error reading transcript stream from %s", participant_identity)
@@ -159,18 +170,6 @@ async def phontology_session(ctx: JobContext) -> None:
 
     room.register_text_stream_handler(TRANSCRIPT_TOPIC, _handle_transcript_stream)
 
-    # Track which nodes already have a summary loop running.
-    summary_loops: dict[str, asyncio.Task] = {}
-
-    def _ensure_summary_loop(node_id: str) -> None:
-        if node_id not in summary_loops:
-            summary_loops[node_id] = _spawn(_summary_loop(node_id))
-
-    @room.on("participant_connected")
-    def on_participant_connected(participant: rtc.RemoteParticipant) -> None:
-        logger.info("Node joined: %s", participant.identity)
-        _ensure_summary_loop(participant.identity)
-
     @room.on("track_subscribed")
     def on_track_subscribed(
         track: rtc.RemoteTrack,
@@ -178,15 +177,16 @@ async def phontology_session(ctx: JobContext) -> None:
         participant: rtc.RemoteParticipant,
     ) -> None:
         if track.kind == rtc.TrackKind.KIND_AUDIO:
+            _ensure_summary_loop(participant.identity)
             _spawn(_process_audio_track(participant, track))  # type: ignore[arg-type]
 
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
 
-    # Handle participants already in room when agent connects.
+    # Handle audio tracks already published when the agent connects.
     for participant in room.remote_participants.values():
-        _ensure_summary_loop(participant.identity)
         for pub in participant.track_publications.values():
             if pub.track and pub.track.kind == rtc.TrackKind.KIND_AUDIO:
+                _ensure_summary_loop(participant.identity)
                 _spawn(_process_audio_track(participant, pub.track))  # type: ignore[arg-type]
 
     logger.info("Agent ready in room: %s", room.name)

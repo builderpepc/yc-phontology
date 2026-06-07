@@ -107,13 +107,38 @@ curl http://localhost:8000/sessions/<session_id>/frontend-token | jq
 - Paste the node token + LiveKit URL into the **Node Client** browser tab.
 - Paste the frontend token + room_name + LiveKit URL into the **Dashboard** browser tab.
 
-## 9. Running Tests
+## 9. Headless End-to-End Smoke Test
+
+You can exercise the entire pipeline (audio → STT → Moss → OpenAI → dashboard) with no browser, using the headless tools in `tools/`. This is the fastest way to confirm all four integrations and your credentials are working.
+
+```bash
+# Prereqs: API server + agent worker running (steps 7), and a speech WAV.
+# Download a public sample once:
+curl -sSL -o fixtures/speech.wav \
+  https://www.voiptroubleshooter.com/open_speech/american/OSR_us_000_0010_8k.wav
+
+# 1. Create a session
+SID=$(curl -s -X POST http://localhost:8000/sessions \
+  -H "Content-Type: application/json" -d '{"name":"Smoke Test"}' \
+  | python -c "import sys,json;print(json.load(sys.stdin)['session_id'])")
+
+# 2. Observe summaries (dashboard stand-in) — listens 60s, exits non-zero if none arrive
+uv run python -m tools.observe_summaries --api-url http://localhost:8000 --session-id "$SID" --duration 60 &
+
+# 3. Start a headless node that publishes the speech file as live audio
+uv run python -m tools.node_headless --api-url http://localhost:8000 --session-id "$SID" \
+  --name "Table A" --x 0.3 --y 0.4 --audio fixtures/speech.wav
+```
+
+Within ~10s the observer prints evolving one-line summaries, topics, and per-speaker breakdowns. The `node_headless` tool is also the **Linux-compatible headless node** (e.g. for a Raspberry Pi) — point `--audio` at any 16-bit PCM WAV, or adapt it to read from a live microphone via `sounddevice`.
+
+## 10. Running Tests
 
 ```bash
 uv run pytest
 ```
 
-## 10. Linting
+## 11. Linting
 
 ```bash
 uv run ruff check .

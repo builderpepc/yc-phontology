@@ -49,7 +49,7 @@ async def summarize_node(node_id: str, transcript_context: str) -> NodeSummary:
 
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
-    response = await _get_client().beta.chat.completions.parse(
+    response = await _get_client().chat.completions.parse(
         model=model,
         messages=[
             {"role": "system", "content": _SYSTEM_PROMPT},
