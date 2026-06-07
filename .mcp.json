@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "livekit-docs": {
+      "type": "http",
+      "url": "https://docs.livekit.io/mcp"
+    },
+    "moss": {
+      "command": "npx",
+      "args": ["-y", "@moss-tools/mcp-server"],
+      "env": {
+        "MOSS_PROJECT_ID": "your-project-id",
+        "MOSS_PROJECT_KEY": "your-project-key"
+      }
+    }
+  }
+}
