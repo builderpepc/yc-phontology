@@ -28,6 +28,7 @@
       background-size: 40px 40px;
       opacity: 0.4;
     }
+    .floorplan-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
     .node-marker { position: absolute; transform: translate(-50%, -50%); cursor: pointer; transition: transform 0.15s; }
     .node-marker:hover { transform: translate(-50%, -50%) scale(1.1); }
     .node-circle {
@@ -64,6 +65,8 @@
     .participant-label { font-weight: 600; font-size: 0.8rem; color: #94a3b8; }
     .participant-desc { font-size: 0.8rem; color: #e2e8f0; margin-top: 0.15rem; }
     .updated { font-size: 0.7rem; color: #475569; margin-top: 0.25rem; }
+    .transcript-line { font-size: 0.8rem; color: #cbd5e1; padding: 0.25rem 0; border-bottom: 1px solid #1e293b; line-height: 1.4; }
+    .transcript-speaker { color: #818cf8; font-weight: 600; margin-right: 0.35rem; }
 
     /* ---- Setup overlay ---- */
     #setupOverlay { position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 100; padding: 1rem; }
@@ -74,6 +77,15 @@
     input:focus { outline: none; border-color: #6366f1; }
     .submit-btn { width: 100%; padding: 0.75rem; background: #6366f1; color: white; border: none; border-radius: 0.5rem; font-size: 1rem; font-weight: 600; cursor: pointer; }
     .submit-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    @media (max-width: 768px) {
+      header { padding: 0.6rem 1rem; }
+      header h1 { font-size: 1.05rem; }
+      .main { flex-direction: column; }
+      .detail-panel { width: 100%; border-left: none; border-top: 1px solid #334155;
+        position: fixed; left: 0; right: 0; bottom: 0; max-height: 65vh;
+        border-radius: 1rem 1rem 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,0.5); }
+    }
   </style>
 </head>
 <body>
@@ -127,6 +139,10 @@
         <h3>Participants</h3>
         <div id="panelParticipants"></div>
       </div>
+      <div class="section">
+        <h3>Recent transcript</h3>
+        <div id="panelTranscript"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -158,6 +174,7 @@
         nodeConfigs[id] = { name: cfg.name, location: cfg.location };
       }
       renderNodes();
+      if (session.floorplan_url) setFloorplan(session.floorplan_url);
 
       // Get a frontend token and connect to LiveKit
       const tokenRes = await fetch(`${apiUrl}/sessions/${sessionId}/frontend-token`);
@@ -200,6 +217,20 @@
   }
 
   // ---- Floor plan rendering ----
+  function setFloorplan(url) {
+    const fp = $('floorplan');
+    let img = document.getElementById('floorplanImg');
+    if (!img) {
+      img = document.createElement('img');
+      img.id = 'floorplanImg';
+      img.className = 'floorplan-img';
+      fp.prepend(img);
+    }
+    img.src = url;
+    const grid = fp.querySelector('.floorplan-grid');
+    if (grid) grid.style.opacity = '0.15';
+  }
+
   function renderNodes() {
     const fp = $('floorplan');
     // Remove existing markers
@@ -273,6 +304,25 @@
       });
     } else {
       participantsEl.textContent = '—';
+    }
+
+    const transcriptEl = $('panelTranscript');
+    transcriptEl.innerHTML = '';
+    if (summary && summary.recent_transcripts && summary.recent_transcripts.length) {
+      [...summary.recent_transcripts].reverse().forEach(entry => {
+        const line = document.createElement('div');
+        line.className = 'transcript-line';
+        if (entry.speaker) {
+          const sp = document.createElement('span');
+          sp.className = 'transcript-speaker';
+          sp.textContent = entry.speaker + ':';
+          line.appendChild(sp);
+        }
+        line.appendChild(document.createTextNode(entry.text));
+        transcriptEl.appendChild(line);
+      });
+    } else {
+      transcriptEl.textContent = '—';
     }
   }
 
