@@ -23,6 +23,15 @@ We are building Phontology, a platform enabling companies who host in-person eve
   * If the user clicks on a node/speech bubble, they can see a **detailed view** of that node, including recent transcript entries, and a structured overview of the context. This will include a list of specific topics, and a breakdown of the participants in the conversation.  
   * The frontend will be **mobile-responsive**, supporting both desktop and mobile. 
 
+### Implementation status (updated 2026-06-06)
+
+The components above are implemented as follows:
+
+* **Floor plan** — supplied as an image **URL** (`floorplan_url`) at session creation (`POST /sessions`, validated to http(s)); the dashboard renders it behind the node markers.
+* **Detail view** — shows the one-line summary, topics, participant breakdown, and **recent transcript entries** per node (the latest lines, refreshed with each summary).
+* **Nodes** — a browser node (`node_client/index.html`) with two modes: **stream audio** (backend STT) or **on-device STT** (Web Speech API → transcript chunks); plus a **Linux-compatible headless node** (`node_client/headless.py`) that streams the mic and defers STT to the backend (suitable for Raspberry Pi).
+* **Dashboard** — mobile-responsive (the desktop side panel becomes a bottom sheet on narrow screens).
+
 ## Documentation
 
 * LiveKit  

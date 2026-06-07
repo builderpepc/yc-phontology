@@ -84,15 +84,22 @@ uv run python -m http.server 3000 --directory frontend
 # Open http://localhost:3000
 ```
 
-**Node client:** Open `node_client/index.html` in a browser (or serve via a file server on another port).
+**Node options:**
+- **Browser node** — open `node_client/index.html` in a browser (or serve it on another port). Pick a **Mode**: *Stream audio* (backend STT) or *On-device STT* (sends transcript chunks via the Web Speech API; Chrome/Edge).
+- **Headless node (Linux / Raspberry Pi / Mac)** — streams the mic and defers STT to the backend; self-registers via the API:
+  ```bash
+  uv run python node_client/headless.py --api-url http://localhost:8000 \
+    --session-id <session-id> --name "Pi 1" --x 0.5 --y 0.5
+  ```
+  On Debian / Raspberry Pi OS, install PortAudio first: `sudo apt-get install -y libportaudio2`.
 
 ## 8. Creating a Session (Demo Flow)
 
 ```bash
-# 1. Create a session
+# 1. Create a session (floorplan_url is optional; must be an http(s) URL)
 curl -X POST http://localhost:8000/sessions \
   -H "Content-Type: application/json" \
-  -d '{"name": "Demo Night"}' | jq
+  -d '{"name": "Demo Night", "floorplan_url": "https://example.com/floor.png"}' | jq
 
 # 2. Register a node (copy session_id from step 1)
 curl -X POST http://localhost:8000/sessions/<session_id>/nodes \
