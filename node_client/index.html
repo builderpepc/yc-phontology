@@ -42,6 +42,12 @@
     <label>Node Token</label>
     <textarea id="token" placeholder="Paste the token from POST /sessions/{id}/nodes"></textarea>
 
+    <label>Mode</label>
+    <select id="mode" style="width:100%;background:#0f172a;border:1px solid #334155;border-radius:0.5rem;padding:0.625rem 0.75rem;color:#e2e8f0;font-size:0.9rem;margin-bottom:1rem;">
+      <option value="audio">Stream audio (backend STT)</option>
+      <option value="stt">On-device STT (send transcripts)</option>
+    </select>
+
     <button id="connectBtn">Connect &amp; Start Streaming</button>
   </div>
 
@@ -59,6 +65,8 @@
 
   const $ = id => document.getElementById(id);
   let room = null;
+  let recognition = null;
+  let sttActive = false;
 
   function log(msg, cls = 'info') {
     const el = document.createElement('div');
@@ -70,6 +78,38 @@
   function setStatus(text, cls = '') {
     $('statusText').textContent = text;
     $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+  }
+
+  function startOnDeviceSTT() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { log('Web Speech API not supported in this browser.', 'err'); return; }
+    recognition = new SR();
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+    recognition.onresult = async (ev) => {
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        if (!res.isFinal) continue;
+        const text = res[0].transcript.trim();
+        if (!text) continue;
+        const chunk = {
+          node_id: room.localParticipant.identity,
+          text,
+          timestamp: Date.now() / 1000,
+          is_final: true,
+        };
+        try {
+          await room.localParticipant.sendText(JSON.stringify(chunk), { topic: 'phontology.transcript' });
+          log('Transcript sent: ' + text, 'ok');
+        } catch (e) { log('sendText error: ' + e.message, 'err'); }
+      }
+    };
+    recognition.onerror = (e) => log('STT error: ' + e.error, 'err');
+    recognition.onend = () => { if (sttActive) recognition.start(); };
+    sttActive = true;
+    recognition.start();
+    log('On-device STT started.', 'ok');
   }
 
   $('connectBtn').addEventListener('click', async () => {
@@ -90,16 +130,24 @@
         $('disconnectBtn').style.display = 'block';
         $('setup').style.display = 'none';
 
-        try {
-          const track = await createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true });
-          await room.localParticipant.publishTrack(track);
-          log('Microphone published.', 'ok');
-        } catch (e) {
-          log('Mic error: ' + e.message, 'err');
+        const mode = $('mode').value;
+        if (mode === 'stt') {
+          setStatus('Connected — on-device STT', 'connected');
+          startOnDeviceSTT();
+        } else {
+          try {
+            const track = await createLocalAudioTrack({ echoCancellation: true, noiseSuppression: true });
+            await room.localParticipant.publishTrack(track);
+            log('Microphone published.', 'ok');
+          } catch (e) {
+            log('Mic error: ' + e.message, 'err');
+          }
         }
       });
 
       room.on(RoomEvent.Disconnected, () => {
+        sttActive = false;
+        if (recognition) { recognition.stop(); recognition = null; }
         setStatus('Disconnected');
         log('Disconnected from room.');
         $('connectBtn').disabled = false;
